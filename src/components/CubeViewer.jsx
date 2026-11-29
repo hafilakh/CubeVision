@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { buildHighlightStyles } from '../utils/highlightPlan'
 
 const KEY_STEP = Math.PI / 12
 const KEY_ROTATIONS = {
@@ -9,10 +10,13 @@ const KEY_ROTATIONS = {
 }
 
 // Shows the cube it is given in 3D. It never changes the cube.
-function CubeViewer({ cube }) {
+function CubeViewer({ cube, highlights = null, focusRequest = null }) {
   const stageRef = useRef(null)
   const sceneRef = useRef(null)
   const cubeRef = useRef(cube)
+  const styles = useMemo(() => buildHighlightStyles(highlights), [highlights])
+  const stylesRef = useRef(styles)
+  const hasHighlights = styles.some(Boolean)
   const [status, setStatus] = useState('loading') // loading | ready | unavailable
 
   // Create the 3D scene once. Three.js is loaded only now, as its own file.
@@ -26,6 +30,7 @@ function CubeViewer({ cube }) {
         scene = new CubeScene(stageRef.current)
         sceneRef.current = scene
         scene.setCubeState(cubeRef.current)
+        scene.setHighlights(stylesRef.current)
         setStatus('ready')
       })
       .catch(() => {
@@ -45,6 +50,19 @@ function CubeViewer({ cube }) {
     if (sceneRef.current) sceneRef.current.setCubeState(cube)
   }, [cube])
 
+  // Show or hide outlines whenever the highlight list changes.
+  useEffect(() => {
+    stylesRef.current = styles
+    if (sceneRef.current) sceneRef.current.setHighlights(styles)
+  }, [styles])
+
+  // Turn the camera when a new focus request arrives. Each request must
+  // be a new object, such as { face: 'F', nonce: 3 }.
+  useEffect(() => {
+    if (focusRequest && sceneRef.current) {
+      sceneRef.current.focusOn(focusRequest.face)
+    }
+  }, [focusRequest])
   function handleKeyDown(event) {
     const rotation = KEY_ROTATIONS[event.key]
     if (!rotation || !sceneRef.current) return
@@ -94,6 +112,13 @@ function CubeViewer({ cube }) {
         view only moves the camera. It mirrors the colors you entered, and
         gray stickers are not entered yet.
       </p>
+            {hasHighlights && (
+        <p className="viewer-hint">
+          Outlines mark problems: a solid ring is a confirmed impossible
+          piece, corner brackets mark related pieces, and a thin ring marks
+          stickers not entered yet.
+        </p>
+      )}
     </section>
   )
 }
