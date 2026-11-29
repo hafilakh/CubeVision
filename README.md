@@ -84,7 +84,7 @@ Each move is shown with a number and a plain-English sentence, for example "Turn
 
 ### Fluid Bloom homepage cube
 
-The homepage shows a glossy black cube. Click or touch it and colored ink spreads over and around it, blending and drifting like dye in water before fading away. Dragging rotates the cube and leaves a trail, the mouse wheel and pinch gestures zoom within limits, and the mouse wheel and pinch gestures zoom within limits.
+The homepage shows a glossy black cube. Click or touch it and colored ink spreads over and around it, blending and drifting like dye in water before fading away. Dragging rotates the cube and leaves a trail, and the mouse wheel and pinch gestures zoom within limits.
 
 The effect is computed on the GPU: dye is stored in two small textures and carried along a smooth, slowly changing swirl pattern each frame. It is purely decorative. It has no connection to the cube you enter, the validator, the solver, or any saved data, and an automated test guards that separation. Effects automatically respect the system's reduced-motion preference. A vertical swipe on a phone still scrolls the page, and the mouse wheel scrolls the page once the cube reaches its zoom limit.
 
@@ -232,9 +232,15 @@ The patch lives in `patches/cubejs+1.3.2.patch` and is applied automatically by 
 - [x] Interactive 3D view of the entered cube
 - [x] Fluid Bloom homepage cube
 
-**Planned**
+**In Progress (feature branch)**
 
-- [ ] Visual validation: highlight invalid stickers and pieces in the grids and 3D view, with grouped, easier-to-read guidance
+- [x] Structured validation diagnostics
+- [x] Beginner-friendly validation guidance logic
+- [x] 3D validation error highlighting
+- [ ] Interactive 2D validation highlighting and guidance
+- [ ] Final integration testing and merge into main
+
+**Planned**
 - [ ] Animated, step-by-step solution playback
 - [ ] Beginner layer-by-layer lessons
 - [ ] Webcam-based cube scanning with manual correction
@@ -246,7 +252,7 @@ The patch lives in `patches/cubejs+1.3.2.patch` and is applied automatically by 
 
 - There is no solution animation or webcam scanning yet.
 - Colors must be entered by hand, and the app cannot check them against a physical cube.
-- Validation messages can be long and technical for badly mixed-up input. Visual highlighting is planned.
+- Validation messages can be long and technical for badly mixed-up input. Visual highlighting is in development and has not yet been merged into main.
 - Solutions come from a general-purpose algorithm and do not teach a beginner method.
 - The first solve can take several seconds while the solver initializes.
 - The 3D code is a large lazy-loaded file, and the build reports a chunk-size warning.
