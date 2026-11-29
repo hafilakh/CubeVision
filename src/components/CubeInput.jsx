@@ -1,3 +1,7 @@
+import {
+  buildHighlightStyles,
+  stickerToFlatIndex,
+} from '../utils/highlightPlan'
 import { useRef, useState } from 'react'
 import { solveCubeAsync, warmUpSolver } from '../utils/solveCubeAsync'
 import CubeViewer from './CubeViewer'
@@ -8,6 +12,10 @@ import {
   validateCube,
 } from '../utils/cubeValidator'
 import { describeMove } from '../utils/describeMove'
+import {
+  buildValidationGuidance,
+  getHighlights,
+} from '../utils/validationGuidance'
 
 const CENTER_INDEX = 4
 const EDITABLE_PER_FACE = 8
@@ -90,7 +98,9 @@ function CubeInput() {
   // Each entry: { cube: <whole cube before an action>, faceId: <face it changed> }
   const [history, setHistory] = useState([])
   // { cube: <the cube that was checked>, result: <validator output> }
-  const [validation, setValidation] = useState(null)
+  const [validationEnabled, setValidationEnabled] = useState(false)
+  const [selectedIssueId, setSelectedIssueId] = useState(null)
+const [focusRequest, setFocusRequest] = useState(null)
   // { cube: <the cube being solved>, status: 'loading' | 'done' | 'failed',
   //   outcome?: <solver output>, message?: <text> }
   const [solution, setSolution] = useState(null)
@@ -115,11 +125,17 @@ function CubeInput() {
 
   const missingByFace = getMissingByFace(cube)
   const isComplete = missingByFace.length === 0
-  // A result only counts if it was computed for the cube on screen now.
-  // Any edit creates a new cube object, so old results disappear by themselves.
-  const result =
-    validation && validation.cube === cube ? validation.result : null
-  const resultIsStale = validation !== null && result === null
+  // Automatically validate after the first manual check.
+  const result = validationEnabled ? validateCube(cube) : null
+  const guidance = result
+    ? buildValidationGuidance(cube, result)
+    : null
+
+  const highlights = guidance
+  ? getHighlights(guidance, cube, selectedIssueId)
+  : null
+
+  const highlightStyles = buildHighlightStyles(highlights)
 
   // Same idea for solutions. A solver answer that arrives after the cube
   // changed is stored, but never shown, because its cube no longer matches.
@@ -180,10 +196,10 @@ function CubeInput() {
   function handleValidate() {
     if (!isComplete) return
     const outcome = validateCube(cube)
-    setValidation({ cube, result: outcome })
+    setValidationEnabled(true)
     // Start the solver's one-time setup early, so Solve feels faster.
     if (outcome.status === 'valid') {
-      warmUpSolver().catch(() => {})
+      warmUpSolver().catch(() => { })
     }
   }
 
@@ -313,6 +329,10 @@ function CubeInput() {
           {FACES.map((face) => {
             const count = countColored(cube[face.id])
             const isSelected = face.id === selectedFaceId
+            const issues = guidance?.faceIssues[face.id]
+            const warningCount = issues
+              ? issues.confirmed + issues.related + issues.empty
+              : 0
             return (
               <button
                 key={face.id}
@@ -330,6 +350,11 @@ function CubeInput() {
                     aria-hidden="true"
                   />
                   {face.name} ({face.id})
+                  {warningCount > 0 && (
+                    <span className="face-tab-warning">
+                      ⚠ {warningCount}
+                    </span>
+                  )}
                 </span>
                 <span className="face-tab-bar" aria-hidden="true">
                   <span
@@ -359,17 +384,26 @@ function CubeInput() {
             <div className="face-grid">
               {stickers.map((color, index) => {
                 const isCenter = index === CENTER_INDEX
+                const highlight =
+                  highlightStyles[stickerToFlatIndex(selectedFaceId, index)]
                 return (
                   <button
                     key={index}
                     type="button"
-                    className={`sticker ${
-                      color ? `cell-${color}` : 'sticker-empty'
-                    } ${isCenter ? 'sticker-locked' : ''}`}
+                    className={`sticker ${color ? `cell-${color}` : 'sticker-empty'
+                      } ${isCenter ? 'sticker-locked' : ''} ${highlight ? `highlight-${highlight}` : ''
+                      }`}
                     onClick={() => paintSticker(index)}
                     aria-disabled={isCenter}
-                    aria-label={describeSticker(selectedFace.name, index, color)}
-                  />
+                    aria-label={`${describeSticker(selectedFace.name, index, color)}${highlight ? `, ${highlight} validation issue` : ''
+                      }`}
+                  >
+                    {highlight && (
+                      <span className="sticker-warning" aria-hidden="true">
+                        {highlight === 'empty' ? '?' : '!'}
+                      </span>
+                    )}
+                  </button>
                 )
               })}
             </div>
@@ -382,9 +416,8 @@ function CubeInput() {
                 <button
                   key={color.name}
                   type="button"
-                  className={`swatch cell-${color.name} ${
-                    selectedColor === color.name ? 'is-selected' : ''
-                  }`}
+                  className={`swatch cell-${color.name} ${selectedColor === color.name ? 'is-selected' : ''
+                    }`}
                   onClick={() => setSelectedColor(color.name)}
                   aria-pressed={selectedColor === color.name}
                   aria-label={color.label}
@@ -440,9 +473,8 @@ function CubeInput() {
               {colorCounts.map((color) => (
                 <li
                   key={color.name}
-                  className={`color-count ${
-                    color.count > STICKERS_PER_COLOR ? 'is-over' : ''
-                  }`}
+                  className={`color-count ${color.count > STICKERS_PER_COLOR ? 'is-over' : ''
+                    }`}
                 >
                   <span
                     className={`count-dot cell-${color.name}`}
@@ -482,12 +514,6 @@ function CubeInput() {
                     .map((face) => `${face.name} ${face.count}`)
                     .join(', ')}
                   .
-                </p>
-              )}
-
-              {resultIsStale && (
-                <p className="validation-hint">
-                  The cube changed since the last check. Validate again.
                 </p>
               )}
 
@@ -562,7 +588,11 @@ function CubeInput() {
           </div>
         </div>
 
-        <CubeViewer cube={cube} />
+       <CubeViewer
+  cube={cube}
+  highlights={highlights}
+  focusRequest={focusRequest}
+/>
       </div>
 
       <dialog
