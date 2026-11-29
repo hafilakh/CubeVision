@@ -5,6 +5,17 @@
 // viewed from OUTSIDE the cube as in an unfolded net:
 //   U: Back at top | D: Front at top | R, F, L, B: Up at top.
 // A sticker is a color name, or null if not entered yet.
+//
+// Every problem is reported twice: as the plain sentence the UI has always
+// shown (`message`), and as a diagnostic object the UI can point at.
+// A diagnostic has: id, level, code, certainty, blame, message, faces,
+// stickers ([{ face, index }]), piece (or null), plus a few code-specific fields.
+//   certainty: 'confirmed' (a piece is known to be impossible),
+//              'related'   (pieces that cannot all be right together),
+//              'global'    (a whole-cube issue with no location)
+//   blame:     'exact'  these stickers are the problem,
+//              'one-of' at least one of these stickers is wrong, unknown which,
+//              'none'   no sticker can be blamed
 
 export const FACE_IDS = ['U', 'R', 'F', 'D', 'L', 'B']
 export const FACE_NAMES = {
@@ -29,7 +40,7 @@ export const FACE_VIEWS = {
   B: { top: 'U', bottom: 'D', left: 'R', right: 'L' },
 }
 
-const OPPOSITE = { U: 'D', D: 'U', F: 'B', B: 'F', R: 'L', L: 'R' }
+export const OPPOSITE = { U: 'D', D: 'U', F: 'B', B: 'F', R: 'L', L: 'R' }
 
 // ---- Cubie tables --------------------------------------------------------
 // Each slot lists [face, stickerIndex] pairs. Corner slots are in CLOCKWISE
@@ -110,6 +121,19 @@ function permutationParity(permutation) {
   return inversions % 2
 }
 
+// Builds a diagnostic with safe defaults for the fields most do not use.
+function diagnostic(fields) {
+  return { faces: [], stickers: [], piece: null, blame: 'none', ...fields }
+}
+
+function facesOf(stickers) {
+  return [...new Set(stickers.map((sticker) => sticker.face))]
+}
+
+function stickersOfSlot(slot) {
+  return slot.map(([face, index]) => ({ face, index }))
+}
+
 // ---- Level 1: completeness ----------------------------------------------
 
 export function getMissingByFace(cube) {
@@ -120,23 +144,47 @@ export function getMissingByFace(cube) {
   })).filter((face) => face.count > 0)
 }
 
-function completenessProblems(cube) {
-  return getMissingByFace(cube).map(
-    (face) => `${face.name} face: ${plural(face.count, 'sticker')} not entered yet.`
-  )
+function completenessDiagnostics(cube) {
+  return FACE_IDS.flatMap((id) => {
+    const stickers = []
+    cube[id].forEach((color, index) => {
+      if (color === null) stickers.push({ face: id, index })
+    })
+    if (stickers.length === 0) return []
+    return [
+      diagnostic({
+        id: `completeness:missing:${id}`,
+        level: 'completeness',
+        code: 'missing-stickers',
+        certainty: 'confirmed',
+        blame: 'exact',
+        message: `${FACE_NAMES[id]} face: ${plural(stickers.length, 'sticker')} not entered yet.`,
+        faces: [id],
+        stickers,
+      }),
+    ]
+  })
 }
 
 // ---- Level 2: color counts ----------------------------------------------
 
-function countProblems(cube) {
-  const problems = []
+function countDiagnostics(cube) {
+  const found = []
 
   const centerOwner = {}
   FACE_IDS.forEach((id) => {
     const color = cube[id][CENTER_INDEX]
     if (centerOwner[color]) {
-      problems.push(
-        `The ${FACE_NAMES[centerOwner[color]]} and ${FACE_NAMES[id]} faces both have a ${color} center. Each face needs its own color.`
+      found.push(
+        diagnostic({
+          id: `counts:center:${centerOwner[color]}${id}`,
+          level: 'counts',
+          code: 'duplicate-center',
+          certainty: 'global',
+          message: `The ${FACE_NAMES[centerOwner[color]]} and ${FACE_NAMES[id]} faces both have a ${color} center. Each face needs its own color.`,
+          faces: [centerOwner[color], id],
+          color,
+        })
       )
     } else {
       centerOwner[color] = id
@@ -147,30 +195,57 @@ function countProblems(cube) {
   COLOR_NAMES.forEach((color) => {
     const count = allStickers.filter((sticker) => sticker === color).length
     if (count !== STICKERS_PER_COLOR) {
-      problems.push(
-        `${capitalize(color)} appears ${plural(count, 'time')} but should appear exactly ${STICKERS_PER_COLOR} times.`
+      found.push(
+        diagnostic({
+          id: `counts:color:${color}`,
+          level: 'counts',
+          code: 'color-count',
+          certainty: 'global',
+          message: `${capitalize(color)} appears ${plural(count, 'time')} but should appear exactly ${STICKERS_PER_COLOR} times.`,
+          color,
+          count,
+          expected: STICKERS_PER_COLOR,
+        })
       )
     }
   })
 
   allStickers.forEach((sticker) => {
     if (!COLOR_NAMES.includes(sticker)) {
-      problems.push(`Unknown color "${sticker}" found.`)
+      found.push(
+        diagnostic({
+          id: `counts:unknown:${sticker}`,
+          level: 'counts',
+          code: 'unknown-color',
+          certainty: 'global',
+          message: `Unknown color "${sticker}" found.`,
+          color: sticker,
+        })
+      )
     }
   })
 
-  return [...new Set(problems)]
+  // Same de-duplication as before: identical messages are shown once.
+  const seen = new Set()
+  return found.filter((item) => {
+    if (seen.has(item.message)) return false
+    seen.add(item.message)
+    return true
+  })
 }
 
 // ---- Level 3: real pieces -----------------------------------------------
 
 function identifyCorner(letters) {
   if (new Set(letters).size < 3) {
-    return { error: 'a real corner never repeats a color' }
+    return { error: 'a real corner never repeats a color', reason: 'repeated-color' }
   }
   const hasOpposite = letters.some((letter) => letters.includes(OPPOSITE[letter]))
   if (hasOpposite) {
-    return { error: 'opposite-face colors (like white and yellow) can never share a corner' }
+    return {
+      error: 'opposite-face colors (like white and yellow) can never share a corner',
+      reason: 'opposite-colors',
+    }
   }
 
   // Exactly one sticker is on the U or D face.
@@ -184,7 +259,10 @@ function identifyCorner(letters) {
     (colors) => colors.join('') === ordered.join('')
   )
   if (piece === -1) {
-    return { error: 'these colors are in a mirror-image order that no real corner has' }
+    return {
+      error: 'these colors are in a mirror-image order that no real corner has',
+      reason: 'mirror-order',
+    }
   }
   return { piece, twist }
 }
@@ -192,10 +270,13 @@ function identifyCorner(letters) {
 function identifyEdge(letters) {
   const [first, second] = letters
   if (first === second) {
-    return { error: 'a real edge never repeats a color' }
+    return { error: 'a real edge never repeats a color', reason: 'repeated-color' }
   }
   if (OPPOSITE[first] === second) {
-    return { error: 'opposite-face colors (like white and yellow) can never share an edge' }
+    return {
+      error: 'opposite-face colors (like white and yellow) can never share an edge',
+      reason: 'opposite-colors',
+    }
   }
   const direct = EDGE_COLORS.findIndex(
     (colors) => colors[0] === first && colors[1] === second
@@ -208,31 +289,57 @@ function identifyEdge(letters) {
   return { piece: flipped, flip: 1 }
 }
 
-function duplicateAndMissingProblems(pieceAt, pieceNames, kind, faceToColor) {
-  const problems = []
-  const seen = Array(pieceNames.length).fill(0)
-  pieceAt.forEach((piece) => {
-    seen[piece]++
-  })
-  seen.forEach((times, piece) => {
-    const colors = pieceNames[piece]
+function duplicateAndMissingDiagnostics(pieceAt, pieceNames, slots, kind, faceToColor) {
+  const found = []
+  pieceNames.forEach((name, piece) => {
+    const positions = []
+    pieceAt.forEach((placed, position) => {
+      if (placed === piece) positions.push(position)
+    })
+    const times = positions.length
+    const colors = name
       .split('')
       .map((letter) => faceToColor[letter])
       .join('-')
+
     if (times > 1) {
-      problems.push(
-        `The ${colors} ${kind} piece appears ${times} times (it should appear once).`
+      const stickers = positions.flatMap((position) =>
+        stickersOfSlot(slots[position])
+      )
+      found.push(
+        diagnostic({
+          id: `pieces:duplicate:${kind}:${name}`,
+          level: 'pieces',
+          code: 'duplicate-piece',
+          certainty: 'related',
+          blame: 'one-of',
+          message: `The ${colors} ${kind} piece appears ${times} times (it should appear once).`,
+          faces: facesOf(stickers),
+          stickers,
+          piece: { kind, name },
+          slots: positions.map((position) => pieceNames[position]),
+          times,
+        })
       )
     }
     if (times === 0) {
-      problems.push(`The ${colors} ${kind} piece is missing.`)
+      found.push(
+        diagnostic({
+          id: `pieces:missing:${kind}:${name}`,
+          level: 'pieces',
+          code: 'missing-piece',
+          certainty: 'global',
+          message: `The ${colors} ${kind} piece is missing.`,
+          piece: { kind, name },
+        })
+      )
     }
   })
-  return problems
+  return found
 }
 
 function analyzePieces(cube, colorToFace, faceToColor) {
-  const problems = []
+  const diagnostics = []
   const cornerPiece = []
   const cornerTwist = []
   const edgePiece = []
@@ -243,8 +350,21 @@ function analyzePieces(cube, colorToFace, faceToColor) {
     const letters = colors.map((color) => colorToFace[color])
     const found = identifyCorner(letters)
     if (found.error) {
-      problems.push(
-        `The ${slotName(CORNER_NAMES[position])} corner shows ${colors.join(', ')}: ${found.error}.`
+      const stickers = stickersOfSlot(slots)
+      diagnostics.push(
+        diagnostic({
+          id: `pieces:impossible:corner:${CORNER_NAMES[position]}`,
+          level: 'pieces',
+          code: 'impossible-piece',
+          certainty: 'confirmed',
+          blame: 'one-of',
+          message: `The ${slotName(CORNER_NAMES[position])} corner shows ${colors.join(', ')}: ${found.error}.`,
+          reason: found.reason,
+          colors,
+          faces: facesOf(stickers),
+          stickers,
+          piece: { kind: 'corner', name: CORNER_NAMES[position] },
+        })
       )
     } else {
       cornerPiece[position] = found.piece
@@ -257,8 +377,21 @@ function analyzePieces(cube, colorToFace, faceToColor) {
     const letters = colors.map((color) => colorToFace[color])
     const found = identifyEdge(letters)
     if (found.error) {
-      problems.push(
-        `The ${slotName(EDGE_NAMES[position])} edge shows ${colors.join(', ')}: ${found.error}.`
+      const stickers = stickersOfSlot(slots)
+      diagnostics.push(
+        diagnostic({
+          id: `pieces:impossible:edge:${EDGE_NAMES[position]}`,
+          level: 'pieces',
+          code: 'impossible-piece',
+          certainty: 'confirmed',
+          blame: 'one-of',
+          message: `The ${slotName(EDGE_NAMES[position])} edge shows ${colors.join(', ')}: ${found.error}.`,
+          reason: found.reason,
+          colors,
+          faces: facesOf(stickers),
+          stickers,
+          piece: { kind: 'edge', name: EDGE_NAMES[position] },
+        })
       )
     } else {
       edgePiece[position] = found.piece
@@ -267,42 +400,65 @@ function analyzePieces(cube, colorToFace, faceToColor) {
   })
 
   // Duplicates are only meaningful once every slot holds a real piece.
-  if (problems.length === 0) {
-    problems.push(
-      ...duplicateAndMissingProblems(cornerPiece, CORNER_NAMES, 'corner', faceToColor),
-      ...duplicateAndMissingProblems(edgePiece, EDGE_NAMES, 'edge', faceToColor)
+  if (diagnostics.length === 0) {
+    diagnostics.push(
+      ...duplicateAndMissingDiagnostics(cornerPiece, CORNER_NAMES, CORNER_SLOTS, 'corner', faceToColor),
+      ...duplicateAndMissingDiagnostics(edgePiece, EDGE_NAMES, EDGE_SLOTS, 'edge', faceToColor)
     )
   }
 
-  return { problems, cornerPiece, cornerTwist, edgePiece, edgeFlip }
+  return { diagnostics, cornerPiece, cornerTwist, edgePiece, edgeFlip }
 }
 
 // ---- Level 4: orientation and permutation rules --------------------------
+// These are properties of the whole cube. They cannot say which piece is
+// responsible, so they are always 'global' with no stickers.
 
-function parityProblems({ cornerPiece, cornerTwist, edgePiece, edgeFlip }) {
-  const problems = []
+function parityDiagnostics({ cornerPiece, cornerTwist, edgePiece, edgeFlip }) {
+  const found = []
 
   const twistTotal = cornerTwist.reduce((sum, twist) => sum + twist, 0)
   if (twistTotal % 3 !== 0) {
-    problems.push(
-      'Corner twists do not cancel out. On a real cube you cannot twist a single corner on its own, so at least one corner is twisted in place.'
+    found.push(
+      diagnostic({
+        id: 'parity:corner-twist',
+        level: 'parity',
+        code: 'corner-twist',
+        certainty: 'global',
+        message:
+          'Corner twists do not cancel out. On a real cube you cannot twist a single corner on its own, so at least one corner is twisted in place.',
+      })
     )
   }
 
   const flipTotal = edgeFlip.reduce((sum, flip) => sum + flip, 0)
   if (flipTotal % 2 !== 0) {
-    problems.push(
-      'Edge flips do not cancel out. On a real cube you cannot flip a single edge on its own, so at least one edge is flipped in place.'
+    found.push(
+      diagnostic({
+        id: 'parity:edge-flip',
+        level: 'parity',
+        code: 'edge-flip',
+        certainty: 'global',
+        message:
+          'Edge flips do not cancel out. On a real cube you cannot flip a single edge on its own, so at least one edge is flipped in place.',
+      })
     )
   }
 
   if (permutationParity(cornerPiece) !== permutationParity(edgePiece)) {
-    problems.push(
-      'Edges and corners are out of step. A real cube cannot have exactly two pieces swapped, so this usually means two pieces are swapped.'
+    found.push(
+      diagnostic({
+        id: 'parity:permutation',
+        level: 'parity',
+        code: 'permutation-parity',
+        certainty: 'global',
+        message:
+          'Edges and corners are out of step. A real cube cannot have exactly two pieces swapped, so this usually means two pieces are swapped.',
+      })
     )
   }
 
-  return problems
+  return found
 }
 
 // ---- Public API ----------------------------------------------------------
@@ -314,24 +470,28 @@ const LEVEL_TITLES = [
   { id: 'parity', title: 'Twist, flip and swap rules' },
 ]
 
-function buildResult(status, levelProblems) {
+function buildResult(status, levelDiagnostics) {
   const levels = LEVEL_TITLES.map((level, i) => {
-    const problems = levelProblems[i]
+    const found = levelDiagnostics[i]
     let levelStatus = 'skipped'
-    if (problems) levelStatus = problems.length === 0 ? 'passed' : 'failed'
-    return { ...level, status: levelStatus, problems: problems || [] }
+    if (found) levelStatus = found.length === 0 ? 'passed' : 'failed'
+    return {
+      ...level,
+      status: levelStatus,
+      problems: (found || []).map((item) => item.message),
+    }
   })
-  return { status, levels }
+  return { status, levels, diagnostics: levelDiagnostics.flat() }
 }
 
-// Returns { status: 'incomplete' | 'invalid' | 'valid', levels: [...] }.
+// Returns { status: 'incomplete' | 'invalid' | 'valid', levels: [...], diagnostics: [...] }.
 // Levels run in order and stop at the first level that fails, because
 // later levels give confusing results when earlier ones are broken.
 export function validateCube(cube) {
-  const completeness = completenessProblems(cube)
+  const completeness = completenessDiagnostics(cube)
   if (completeness.length > 0) return buildResult('incomplete', [completeness])
 
-  const counts = countProblems(cube)
+  const counts = countDiagnostics(cube)
   if (counts.length > 0) return buildResult('invalid', [[], counts])
 
   const colorToFace = {}
@@ -343,11 +503,11 @@ export function validateCube(cube) {
   })
 
   const pieces = analyzePieces(cube, colorToFace, faceToColor)
-  if (pieces.problems.length > 0) {
-    return buildResult('invalid', [[], [], pieces.problems])
+  if (pieces.diagnostics.length > 0) {
+    return buildResult('invalid', [[], [], pieces.diagnostics])
   }
 
-  const parity = parityProblems(pieces)
+  const parity = parityDiagnostics(pieces)
   if (parity.length > 0) return buildResult('invalid', [[], [], [], parity])
 
   return buildResult('valid', [[], [], [], []])
