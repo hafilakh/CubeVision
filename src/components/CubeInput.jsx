@@ -89,7 +89,24 @@ function getCenterColors(cube) {
     ])
   )
 }
+// Turns guidance.groups into [{ id, title, items }], skipping empty groups.
+function normalizeGroups(guidance) {
+  if (!guidance || !guidance.groups) return []
+  const entries = Array.isArray(guidance.groups)
+    ? guidance.groups.map((group, i) => [group.id ?? `group-${i}`, group])
+    : Object.entries(guidance.groups)
 
+  return entries
+    .map(([key, group]) => {
+      const isList = Array.isArray(group)
+      return {
+        id: key,
+        title: isList ? key : (group.title ?? group.label ?? key),
+        items: isList ? group : (group.items ?? group.issues ?? []),
+      }
+    })
+    .filter((group) => group.items.length > 0)
+}
 function CubeInput() {
   // All six faces live in one object: { U: [9], D: [9], F: [9], ... }
   const [cube, setCube] = useState(createEmptyCube)
@@ -97,10 +114,11 @@ function CubeInput() {
   const [selectedColor, setSelectedColor] = useState('red')
   // Each entry: { cube: <whole cube before an action>, faceId: <face it changed> }
   const [history, setHistory] = useState([])
-  // { cube: <the cube that was checked>, result: <validator output> }
+  // Turns on after the first manual check. From then on, validation and
+  // guidance are recalculated automatically whenever the cube changes.
   const [validationEnabled, setValidationEnabled] = useState(false)
   const [selectedIssueId, setSelectedIssueId] = useState(null)
-const [focusRequest, setFocusRequest] = useState(null)
+  const [focusRequest, setFocusRequest] = useState(null)
   // { cube: <the cube being solved>, status: 'loading' | 'done' | 'failed',
   //   outcome?: <solver output>, message?: <text> }
   const [solution, setSolution] = useState(null)
@@ -131,10 +149,16 @@ const [focusRequest, setFocusRequest] = useState(null)
     ? buildValidationGuidance(cube, result)
     : null
 
-  const highlights = guidance
-  ? getHighlights(guidance, cube, selectedIssueId)
-  : null
+  const guidanceGroups = normalizeGroups(guidance)
+  const guidanceItems = guidanceGroups.flatMap((group) => group.items)
+  // A selection only counts while that diagnostic still exists.
+  const activeIssueId = guidanceItems.some((item) => item.id === selectedIssueId)
+    ? selectedIssueId
+    : null
 
+  const highlights = guidance
+    ? getHighlights(guidance, cube, activeIssueId)
+    : null
   const highlightStyles = buildHighlightStyles(highlights)
 
   // Same idea for solutions. A solver answer that arrives after the cube
@@ -163,6 +187,7 @@ const [focusRequest, setFocusRequest] = useState(null)
     )
 
     saveSnapshot(selectedFaceId)
+    setSelectedIssueId(null)
     setCube({ ...cube, [selectedFaceId]: nextFace })
   }
 
@@ -170,6 +195,7 @@ const [focusRequest, setFocusRequest] = useState(null)
     if (faceCount === 0) return // already empty, nothing to save
 
     saveSnapshot(selectedFaceId)
+    setSelectedIssueId(null)
     setCube({
       ...cube,
       [selectedFaceId]: createEmptyFace(selectedFace.color),
@@ -180,6 +206,7 @@ const [focusRequest, setFocusRequest] = useState(null)
     if (totalCount === 0) return
 
     saveSnapshot(null) // null means "no single face was affected"
+    setSelectedIssueId(null)
     setCube(createEmptyCube())
   }
 
@@ -189,6 +216,7 @@ const [focusRequest, setFocusRequest] = useState(null)
     const lastEntry = history[history.length - 1]
 
     setCube(lastEntry.cube)
+    setSelectedIssueId(null)
     if (lastEntry.faceId) setSelectedFaceId(lastEntry.faceId)
     setHistory((current) => current.slice(0, -1))
   }
@@ -202,7 +230,100 @@ const [focusRequest, setFocusRequest] = useState(null)
       warmUpSolver().catch(() => { })
     }
   }
+  // nonce changes on every request, so focusing the same face twice works.
+  function jumpToFace(faceId) {
+    setSelectedFaceId(faceId)
+    setFocusRequest((current) => ({
+      face: faceId,
+      nonce: (current?.nonce ?? 0) + 1,
+    }))
+  }
 
+  function handleSelectIssue(item) {
+    const isSame = item.id === activeIssueId
+    setSelectedIssueId(isSame ? null : item.id)
+    // Global errors (twist, flip, parity) have no faces, so nothing moves.
+    if (!isSame && item.faces && item.faces.length > 0) {
+      jumpToFace(item.faces[0])
+    }
+  }
+
+  function renderTechnical(technical) {
+    if (!technical || (Array.isArray(technical) && technical.length === 0)) {
+      return null
+    }
+    return (
+      <details className="guidance-technical">
+        <summary>Technical details</summary>
+        {Array.isArray(technical) ? (
+          <ul>
+            {technical.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        ) : (
+          <p>{technical}</p>
+        )}
+      </details>
+    )
+  }
+
+  function renderGuidance() {
+    if (guidanceGroups.length === 0) return null
+    return (
+      <div className="guidance">
+        {guidanceGroups.map((group) => (
+          <section key={group.id} className="guidance-group">
+            <h5>{group.title}</h5>
+            <ul className="guidance-list">
+              {group.items.map((item) => {
+                const isSelected = item.id === activeIssueId
+                const faces = item.faces ?? []
+                return (
+                  <li
+                    key={item.id}
+                    className={`guidance-item ${isSelected ? 'is-selected' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className="guidance-select"
+                      onClick={() => handleSelectIssue(item)}
+                      aria-pressed={isSelected}
+                    >
+                      <span className="guidance-title">{item.title}</span>
+                      <span className="guidance-explanation">
+                        {item.explanation}
+                      </span>
+                    </button>
+                    {item.hint && (
+                      <p className="guidance-hint">
+                        <strong>Try this:</strong> {item.hint}
+                      </p>
+                    )}
+                    {faces.length > 0 && (
+                      <div className="guidance-faces">
+                        {faces.map((faceId) => (
+                          <button
+                            key={faceId}
+                            type="button"
+                            className="btn-secondary guidance-jump"
+                            onClick={() => jumpToFace(faceId)}
+                          >
+                            Show {FACE_NAMES[faceId] ?? faceId} face
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {renderTechnical(item.technical)}
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        ))}
+      </div>
+    )
+  }
   async function handleSolve() {
     if (!canSolve) return
 
@@ -333,6 +454,11 @@ const [focusRequest, setFocusRequest] = useState(null)
             const warningCount = issues
               ? issues.confirmed + issues.related + issues.empty
               : 0
+            const warningLabel =
+              warningCount > 0
+                ? `, ${warningCount} validation ${warningCount === 1 ? 'warning' : 'warnings'
+                }`
+                : ''
             return (
               <button
                 key={face.id}
@@ -342,7 +468,7 @@ const [focusRequest, setFocusRequest] = useState(null)
                 aria-pressed={isSelected}
                 aria-label={`${face.name} face, ${getColorLabel(
                   face.color
-                )} center, ${count} of ${EDITABLE_PER_FACE} stickers colored`}
+                )} center, ${count} of ${EDITABLE_PER_FACE} stickers colored${warningLabel}`}
               >
                 <span className="face-tab-head">
                   <span
@@ -351,7 +477,7 @@ const [focusRequest, setFocusRequest] = useState(null)
                   />
                   {face.name} ({face.id})
                   {warningCount > 0 && (
-                    <span className="face-tab-warning">
+                    <span className="face-tab-warning" aria-hidden="true">
                       ⚠ {warningCount}
                     </span>
                   )}
@@ -529,38 +655,42 @@ const [focusRequest, setFocusRequest] = useState(null)
                         ? 'Invalid: this cannot be a real cube yet'
                         : 'Incomplete: some stickers are missing'}
                   </h4>
-                  <ol className="validation-levels">
-                    {result.levels.map((level) => (
-                      <li key={level.id} className={`level is-${level.status}`}>
-                        <span className="level-title">
-                          {level.title}
-                          <span className="level-status">
-                            {LEVEL_STATUS_TEXT[level.status]}
-                          </span>
-                        </span>
-                        {level.problems.length > 0 && (
-                          <ul className="level-problems">
-                            {level.problems.map((problem) => (
-                              <li key={problem}>{problem}</li>
-                            ))}
-                          </ul>
-                        )}
-                      </li>
-                    ))}
-                  </ol>
-                  {result.status === 'valid' ? (
+                                    {guidance && guidance.summary && (
+                    <p className="validation-summary">{guidance.summary}</p>
+                  )}
+
+                  {renderGuidance()}
+
+                  {result.status === 'valid' && (
                     <p className="validation-note">
                       These checks show the colors you entered could belong to
                       a legal cube that can be solved. They cannot show that
                       you entered what your physical cube really looks like.
                     </p>
-                  ) : (
-                    <p className="validation-note">
-                      Checks stop at the first level that fails, because later
-                      results would be unreliable. Fix the problems, then
-                      validate again.
-                    </p>
                   )}
+
+                  <details className="guidance-technical">
+                    <summary>All four validation checks</summary>
+                    <ol className="validation-levels">
+                      {result.levels.map((level) => (
+                        <li key={level.id} className={`level is-${level.status}`}>
+                          <span className="level-title">
+                            {level.title}
+                            <span className="level-status">
+                              {LEVEL_STATUS_TEXT[level.status]}
+                            </span>
+                          </span>
+                          {level.problems.length > 0 && (
+                            <ul className="level-problems">
+                              {level.problems.map((problem) => (
+                                <li key={problem}>{problem}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
                 </div>
               )}
             </div>
@@ -588,11 +718,11 @@ const [focusRequest, setFocusRequest] = useState(null)
           </div>
         </div>
 
-       <CubeViewer
-  cube={cube}
-  highlights={highlights}
-  focusRequest={focusRequest}
-/>
+        <CubeViewer
+          cube={cube}
+          highlights={highlights}
+          focusRequest={focusRequest}
+        />
       </div>
 
       <dialog

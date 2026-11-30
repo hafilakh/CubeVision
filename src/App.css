@@ -1157,3 +1157,143 @@
     margin-right: auto;
   }
 }
+/* ---- Validation highlighting (2D) ---- */
+.face-grid .sticker {
+  position: relative;
+}
+
+.sticker.highlight-confirmed {
+  outline: 3px solid #f5a524;
+  outline-offset: -3px;
+}
+
+.sticker.highlight-related {
+  outline: 3px dashed #f5a524;
+  outline-offset: -3px;
+}
+
+.sticker.highlight-empty {
+  outline: 2px dashed #cbd5e1;
+  outline-offset: -2px;
+}
+
+.sticker-warning {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #111827;
+  color: #fbbf24;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.face-tab-warning {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: rgba(245, 165, 36, 0.18);
+  color: #fbbf24;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+/* ---- Guidance panel ---- */
+.validation-summary {
+  margin: 10px 0;
+}
+
+.guidance {
+  display: grid;
+  gap: 14px;
+  margin: 12px 0;
+}
+
+.guidance-group h5 {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+
+.guidance-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guidance-item {
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+}
+
+.guidance-item.is-selected {
+  border-color: #f5a524;
+  background: rgba(245, 165, 36, 0.1);
+}
+
+.guidance-select {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.guidance-title {
+  font-weight: 700;
+}
+
+.guidance-explanation {
+  font-size: 0.92rem;
+  opacity: 0.9;
+}
+
+.guidance-hint {
+  margin: 8px 0 0;
+  font-size: 0.9rem;
+}
+
+.guidance-faces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.guidance-jump {
+  min-height: 40px;
+}
+
+.guidance-technical {
+  margin-top: 8px;
+  font-size: 0.85rem;
+}
+
+.guidance-technical summary {
+  cursor: pointer;
+}
+
+.guidance-select:focus-visible,
+.guidance-technical summary:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .guidance-jump {
+    flex: 1 1 100%;
+  }
+}
