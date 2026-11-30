@@ -1,0 +1,367 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { FACE_IDS, validateCube } from './cubeValidator.js'
+import {
+  applyMoves,
+  createSolvedCube,
+  scrambleMoves,
+} from './cubeMoves.js'
+import { getStickerPlacements } from './cubeLayout.js'
+
+const COLORS = {
+  U: 'white',
+  D: 'yellow',
+  F: 'green',
+  B: 'blue',
+  R: 'red',
+  L: 'orange',
+}
+
+const solved = createSolvedCube(COLORS)
+const placements = getStickerPlacements()
+
+function modified(cube, change) {
+  const copy = Object.fromEntries(
+    Object.entries(cube).map(([id, stickers]) => [id, [...stickers]])
+  )
+  change(copy)
+  return copy
+}
+
+function deepFreeze(cube) {
+  Object.values(cube).forEach((face) => Object.freeze(face))
+  return Object.freeze(cube)
+}
+
+function byId(result, id) {
+  return result.diagnostics.find((item) => item.id === id)
+}
+
+function placementOf(sticker) {
+  return placements[FACE_IDS.indexOf(sticker.face) * 9 + sticker.index]
+}
+
+// Moves every editable sticker to a repeatable random spot.
+// Color counts stay correct, but pieces almost always become impossible.
+function shuffledCube(seed) {
+  const copy = modified(solved, () => {})
+  const spots = []
+  FACE_IDS.forEach((face) => {
+    copy[face].forEach((_, index) => {
+      if (index !== 4) spots.push([face, index])
+    })
+  })
+  const colors = spots.map(([face, index]) => copy[face][index])
+  let state = seed
+  const next = (limit) => {
+    state = (state * 1664525 + 1013904223) >>> 0
+    return state % limit
+  }
+  for (let i = colors.length - 1; i > 0; i--) {
+    const j = next(i + 1)
+    ;[colors[i], colors[j]] = [colors[j], colors[i]]
+  }
+  spots.forEach(([face, index], k) => {
+    copy[face][index] = colors[k]
+  })
+  return copy
+}
+
+// ---- Valid cubes ---------------------------------------------------------
+
+test('a solved cube has no diagnostics', () => {
+  const result = validateCube(solved)
+  assert.equal(result.status, 'valid')
+  assert.deepEqual(result.diagnostics, [])
+})
+
+test('legally scrambled cubes have no diagnostics', () => {
+  for (const seed of [1, 7, 42, 2026]) {
+    const scrambled = applyMoves(solved, scrambleMoves(30, seed))
+    const result = validateCube(scrambled)
+    assert.equal(result.status, 'valid', `seed ${seed}`)
+    assert.deepEqual(result.diagnostics, [], `seed ${seed}`)
+  }
+})
+
+// ---- Level 1: completeness ----------------------------------------------
+
+test('incomplete: reports each face with its empty sticker positions', () => {
+  const cube = modified(solved, (c) => {
+    c.F[0] = null
+    c.F[1] = null
+    c.U[8] = null
+  })
+  const result = validateCube(cube)
+  assert.equal(result.status, 'incomplete')
+  assert.equal(result.diagnostics.length, 2)
+
+  const front = byId(result, 'completeness:missing:F')
+  assert.equal(front.message, 'Front face: 2 stickers not entered yet.')
+  assert.equal(front.certainty, 'confirmed')
+  assert.equal(front.blame, 'exact')
+  assert.deepEqual(front.faces, ['F'])
+  assert.deepEqual(front.stickers, [
+    { face: 'F', index: 0 },
+    { face: 'F', index: 1 },
+  ])
+
+  const up = byId(result, 'completeness:missing:U')
+  assert.equal(up.message, 'Up face: 1 sticker not entered yet.')
+})
+
+// ---- Level 2: color counts ----------------------------------------------
+
+test('wrong counts: global diagnostics that blame no sticker', () => {
+  const cube = modified(solved, (c) => {
+    c.U[1] = 'red'
+  })
+  const result = validateCube(cube)
+  assert.equal(result.status, 'invalid')
+
+  const white = byId(result, 'counts:color:white')
+  assert.equal(white.message, 'White appears 8 times but should appear exactly 9 times.')
+  assert.equal(white.count, 8)
+  assert.equal(white.expected, 9)
+
+  const red = byId(result, 'counts:color:red')
+  assert.equal(red.message, 'Red appears 10 times but should appear exactly 9 times.')
+  assert.equal(red.count, 10)
+
+  for (const item of [white, red]) {
+    assert.equal(item.certainty, 'global')
+    assert.equal(item.blame, 'none')
+    assert.deepEqual(item.stickers, [])
+  }
+})
+
+// ---- Level 3: pieces -----------------------------------------------------
+
+test('impossible edges: opposite colors and repeated colors', () => {
+  const cube = modified(solved, (c) => {
+    c.F[1] = 'yellow' // Up-Front edge: white + yellow
+    c.D[1] = 'green' // Down-Front edge: green + green (counts stay nine)
+  })
+  const result = validateCube(cube)
+  assert.equal(result.status, 'invalid')
+
+  const uf = byId(result, 'pieces:impossible:edge:UF')
+  assert.equal(
+    uf.message,
+    'The Up-Front edge shows white, yellow: opposite-face colors (like white and yellow) can never share an edge.'
+  )
+  assert.equal(uf.reason, 'opposite-colors')
+  assert.equal(uf.certainty, 'confirmed')
+  assert.equal(uf.blame, 'one-of')
+  assert.deepEqual(uf.piece, { kind: 'edge', name: 'UF' })
+  assert.deepEqual(uf.stickers, [
+    { face: 'U', index: 7 },
+    { face: 'F', index: 1 },
+  ])
+
+  const df = byId(result, 'pieces:impossible:edge:DF')
+  assert.equal(df.reason, 'repeated-color')
+})
+
+test('impossible corners: repeated colors', () => {
+  const cube = modified(solved, (c) => {
+    c.R[0] = 'white'
+    c.U[2] = 'red' // swapped, so counts stay nine
+  })
+  const result = validateCube(cube)
+  assert.equal(result.status, 'invalid')
+
+  const urf = byId(result, 'pieces:impossible:corner:URF')
+  assert.equal(urf.reason, 'repeated-color')
+  assert.deepEqual(urf.stickers, [
+    { face: 'U', index: 8 },
+    { face: 'R', index: 0 },
+    { face: 'F', index: 2 },
+  ])
+  assert.deepEqual(urf.faces, ['U', 'R', 'F'])
+
+  const ubr = byId(result, 'pieces:impossible:corner:UBR')
+  assert.equal(ubr.reason, 'repeated-color')
+  assert.equal(result.diagnostics.length, 2)
+})
+
+test('impossible corners: mirror-image color order', () => {
+  const cube = modified(solved, (c) => {
+    c.R[0] = 'green'
+    c.F[2] = 'red' // swapped inside the Up-Right-Front corner
+  })
+  const result = validateCube(cube)
+  assert.equal(result.diagnostics.length, 1)
+  const urf = byId(result, 'pieces:impossible:corner:URF')
+  assert.equal(urf.reason, 'mirror-order')
+  assert.equal(urf.certainty, 'confirmed')
+})
+
+test('duplicate pieces are related and carry every place they appear', () => {
+  const cube = modified(solved, (c) => {
+    c.B[1] = 'red' // Up-Back edge now looks like Up-Right
+    c.R[7] = 'blue' // Down-Right edge now looks like Down-Back
+  })
+  const result = validateCube(cube)
+  assert.equal(result.status, 'invalid')
+
+  const ur = byId(result, 'pieces:duplicate:edge:UR')
+  assert.equal(
+    ur.message,
+    'The white-red edge piece appears 2 times (it should appear once).'
+  )
+  assert.equal(ur.certainty, 'related')
+  assert.equal(ur.times, 2)
+  assert.deepEqual(ur.slots, ['UR', 'UB'])
+  assert.equal(ur.stickers.length, 4)
+
+  const db = byId(result, 'pieces:duplicate:edge:DB')
+  assert.equal(db.certainty, 'related')
+})
+
+test('missing pieces are global and name no stickers', () => {
+  const cube = modified(solved, (c) => {
+    c.B[1] = 'red'
+    c.R[7] = 'blue'
+  })
+  const result = validateCube(cube)
+
+  const ub = byId(result, 'pieces:missing:edge:UB')
+  assert.equal(ub.message, 'The white-blue edge piece is missing.')
+  assert.equal(ub.certainty, 'global')
+  assert.equal(ub.blame, 'none')
+  assert.deepEqual(ub.stickers, [])
+
+  assert.ok(byId(result, 'pieces:missing:edge:DR'))
+})
+
+// ---- Level 4: twist, flip, parity ---------------------------------------
+
+test('a flipped edge is one global diagnostic', () => {
+  const cube = modified(solved, (c) => {
+    c.U[7] = 'green'
+    c.F[1] = 'white'
+  })
+  const result = validateCube(cube)
+  assert.equal(result.diagnostics.length, 1)
+  const flip = byId(result, 'parity:edge-flip')
+  assert.equal(
+    flip.message,
+    'Edge flips do not cancel out. On a real cube you cannot flip a single edge on its own, so at least one edge is flipped in place.'
+  )
+  assert.equal(flip.certainty, 'global')
+  assert.equal(flip.blame, 'none')
+  assert.deepEqual(flip.stickers, [])
+})
+
+test('a twisted corner is one global diagnostic', () => {
+  const cube = modified(solved, (c) => {
+    c.U[8] = 'red'
+    c.R[0] = 'green'
+    c.F[2] = 'white'
+  })
+  const result = validateCube(cube)
+  assert.equal(result.diagnostics.length, 1)
+  assert.equal(byId(result, 'parity:corner-twist').certainty, 'global')
+})
+
+test('two swapped edges are one global diagnostic', () => {
+  const cube = modified(solved, (c) => {
+    c.F[1] = 'red'
+    c.R[1] = 'green'
+  })
+  const result = validateCube(cube)
+  assert.equal(result.diagnostics.length, 1)
+  const swap = byId(result, 'parity:permutation')
+  assert.equal(swap.certainty, 'global')
+  assert.deepEqual(swap.stickers, [])
+})
+
+// ---- Mapping to 3D, compatibility, safety --------------------------------
+
+test('every (face, index) sticker maps to the matching 3D sticker slot', () => {
+  placements.forEach((placement) => {
+    const found = placementOf({ face: placement.faceId, index: placement.index })
+    assert.equal(found.flatIndex, placement.flatIndex)
+  })
+})
+
+test('impossible pieces point at stickers that share one physical piece', () => {
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const result = validateCube(shuffledCube(seed))
+    assert.equal(result.status, 'invalid', `seed ${seed}`)
+
+    const impossible = result.diagnostics.filter(
+      (item) => item.code === 'impossible-piece'
+    )
+    assert.ok(impossible.length > 0, `seed ${seed} should have impossible pieces`)
+
+    for (const item of impossible) {
+      const expected = item.piece.kind === 'corner' ? 3 : 2
+      assert.equal(item.stickers.length, expected)
+
+      const spots = item.stickers.map(placementOf)
+      spots.forEach((spot, i) => {
+        assert.equal(spot.faceId, item.stickers[i].face)
+        assert.equal(spot.index, item.stickers[i].index)
+        assert.deepEqual(spot.position.map(Math.abs), spots[0].position.map(Math.abs))
+        assert.ok(spot.position.every((v, k) => v === spots[0].position[k]))
+      })
+    }
+  }
+})
+
+test('existing level messages match the diagnostic messages exactly', () => {
+  const cubes = [
+    modified(solved, (c) => {
+      c.F[0] = null
+    }),
+    modified(solved, (c) => {
+      c.U[1] = 'red'
+    }),
+    shuffledCube(3),
+    modified(solved, (c) => {
+      c.U[7] = 'green'
+      c.F[1] = 'white'
+    }),
+  ]
+  for (const cube of cubes) {
+    const result = validateCube(cube)
+    const fromLevels = result.levels.flatMap((level) => level.problems)
+    assert.deepEqual(fromLevels, result.diagnostics.map((item) => item.message))
+  }
+})
+
+test('diagnostic ids are unique', () => {
+  const result = validateCube(shuffledCube(4))
+  const ids = result.diagnostics.map((item) => item.id)
+  assert.equal(new Set(ids).size, ids.length)
+})
+
+test('results are plain data that can be sent to a worker', () => {
+  const result = validateCube(shuffledCube(2))
+  assert.deepEqual(structuredClone(result), result)
+})
+
+test('validating never changes the entered cube', () => {
+  const cubes = [
+    modified(solved, (c) => {
+      c.F[0] = null
+    }),
+    modified(solved, (c) => {
+      c.U[1] = 'red'
+    }),
+    shuffledCube(1),
+    modified(solved, (c) => {
+      c.F[1] = 'red'
+      c.R[1] = 'green'
+    }),
+    solved,
+  ]
+  for (const cube of cubes) {
+    const before = JSON.stringify(cube)
+    const frozen = deepFreeze(modified(cube, () => {}))
+    assert.doesNotThrow(() => validateCube(frozen))
+    assert.equal(JSON.stringify(frozen), before)
+  }
+})

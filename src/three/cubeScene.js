@@ -10,9 +10,11 @@ import {
   BoxGeometry,
   Color,
   DirectionalLight,
+  DoubleSide,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  Path,
   PerspectiveCamera,
   Scene,
   Shape,
@@ -24,6 +26,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { getStickerPlacements } from '../utils/cubeLayout.js'
 import { FACE_IDS } from '../utils/cubeValidator.js'
+import { focusDirection } from '../utils/highlightPlan.js'
 
 const CUBIE_SIZE = 0.96
 const STICKER_SIZE = 0.82
@@ -70,7 +73,52 @@ function createStickerGeometry() {
   shape.quadraticCurveTo(-half, -half, -half + r, -half)
   return new ShapeGeometry(shape)
 }
+function roundedSquarePath(path, half, radius) {
+  path.moveTo(-half + radius, -half)
+  path.lineTo(half - radius, -half)
+  path.quadraticCurveTo(half, -half, half, -half + radius)
+  path.lineTo(half, half - radius)
+  path.quadraticCurveTo(half, half, half - radius, half)
+  path.lineTo(-half + radius, half)
+  path.quadraticCurveTo(-half, half, -half, half - radius)
+  path.lineTo(-half, -half + radius)
+  path.quadraticCurveTo(-half, -half, -half + radius, -half)
+}
 
+// A rounded square outline that sits just outside a sticker.
+function createRingGeometry(outerHalf, innerHalf) {
+  const ring = new Shape()
+  roundedSquarePath(ring, outerHalf, 0.15)
+  const hole = new Path()
+  roundedSquarePath(hole, innerHalf, 0.11)
+  ring.holes.push(hole)
+  return new ShapeGeometry(ring, 8)
+}
+
+// Four corner brackets instead of a full ring, so "related" looks different
+// from "confirmed" by shape, not only by color.
+function createBracketGeometry() {
+  const outer = 0.476
+  const inner = 0.42
+  const arm = 0.3
+  const shapes = [
+    [1, 1],
+    [-1, 1],
+    [-1, -1],
+    [1, -1],
+  ].map(([sx, sy]) => {
+    const shape = new Shape()
+    shape.moveTo(sx * outer, sy * outer)
+    shape.lineTo(sx * (outer - arm), sy * outer)
+    shape.lineTo(sx * (outer - arm), sy * inner)
+    shape.lineTo(sx * inner, sy * inner)
+    shape.lineTo(sx * inner, sy * (outer - arm))
+    shape.lineTo(sx * outer, sy * (outer - arm))
+    shape.closePath()
+    return shape
+  })
+  return new ShapeGeometry(shapes)
+}
 export class CubeScene {
   constructor(container) {
     this.container = container
@@ -96,6 +144,7 @@ export class CubeScene {
     this.scene.add(sun)
 
     this.buildCube()
+    this.buildHighlights()
 
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(container)
@@ -157,7 +206,68 @@ export class CubeScene {
     })
     this.requestRender()
   }
+  // 54 hidden outline rings, one per sticker, created once and only toggled.
+  buildHighlights() {
+    this.ringGeometries = {
+      confirmed: createRingGeometry(0.476, 0.425),
+      empty: createRingGeometry(0.46, 0.43),
+      related: createBracketGeometry(),
+    }
+    this.ringMaterials = {
+      confirmed: new MeshBasicMaterial({ color: 0xf5a524, side: DoubleSide }),
+      related: new MeshBasicMaterial({ color: 0xffd27a, side: DoubleSide }),
+      empty: new MeshBasicMaterial({ color: 0xf4f5f7, side: DoubleSide }),
+    }
 
+    const forward = new Vector3(0, 0, 1)
+    this.highlightMeshes = getStickerPlacements().map((placement) => {
+      const normal = new Vector3(...placement.normal)
+      const ring = new Mesh(
+        this.ringGeometries.confirmed,
+        this.ringMaterials.confirmed
+      )
+      ring.visible = false
+      ring.userData.style = null
+      ring.position
+        .set(...placement.position)
+        .addScaledVector(normal, CUBIE_SIZE / 2 + STICKER_LIFT * 2)
+      ring.quaternion.setFromUnitVectors(forward, normal)
+      this.scene.add(ring)
+      return ring
+    })
+  }
+
+  // styles: 54 entries, each 'confirmed' | 'related' | 'empty' | null.
+  // Only shows or hides rings. Sticker colors and cube state are untouched.
+  setHighlights(styles) {
+    this.highlightMeshes.forEach((ring, index) => {
+      const style = styles[index] ?? null
+      if (style === ring.userData.style) return
+      ring.userData.style = style
+      if (!style) {
+        ring.visible = false
+        return
+      }
+      ring.geometry = this.ringGeometries[style]
+      ring.material = this.ringMaterials[style]
+      ring.visible = true
+    })
+    this.requestRender()
+  }
+
+  // Turns the camera to look at a face. Instant, and moves only the camera.
+  focusOn(faceId) {
+    const direction = focusDirection(faceId, HOME_POSITION)
+    if (!direction) return
+    const distance = this.camera.position.distanceTo(this.controls.target)
+    this.camera.position
+      .set(...direction)
+      .multiplyScalar(distance)
+      .add(this.controls.target)
+    this.camera.lookAt(this.controls.target)
+    this.controls.update()
+    this.requestRender()
+  }
   resetView() {
     this.camera.position.set(...HOME_POSITION)
     this.controls.target.set(0, 0, 0)
@@ -207,6 +317,8 @@ export class CubeScene {
     this.controls.dispose()
     this.geometries.forEach((geometry) => geometry.dispose())
     this.bodyMaterial.dispose()
+    Object.values(this.ringGeometries).forEach((geometry) => geometry.dispose())
+    Object.values(this.ringMaterials).forEach((material) => material.dispose())
     Object.values(this.colorMaterials).forEach((material) => material.dispose())
     this.renderer.dispose()
     this.renderer.domElement.remove()
