@@ -1,8 +1,8 @@
 # CubeVision
 
-A browser-based tool that helps people learn to solve a real 3×3 Rubik's Cube. Enter the colors of your cube, check that the cube is physically possible, view it in 3D, and get a computed solution with plain-English instructions for every move.
+A browser-based tool that helps people learn to solve a real 3×3 Rubik's Cube. Enter the colors of your cube, check that the cube is physically possible, see exactly where a mistake may be, view the cube in 3D, and get a computed solution with plain-English instructions for every move.
 
-> **Project status: in active development.** Manual cube entry, validation, automatic solving, and an interactive 3D view work today. Animated solution playback, layer-by-layer lessons, webcam scanning, and verification of physical moves are **planned and not yet implemented**.
+> **Project status: in active development.** Manual cube entry, validation with visual error guidance, automatic solving, and an interactive 3D view work today. Interactive validation highlighting and guidance (Phase A.2) is implemented and in pull request review. Animated solution playback, layer-by-layer lessons, webcam scanning, and verification of physical moves are **planned and not yet implemented**.
 
 ## Purpose
 
@@ -19,12 +19,17 @@ The current solver produces an efficient solution computed by a general algorith
 - Six-color palette, Undo across faces, Reset face, and Reset all faces
 - Progress tracking and live color counts
 - Four-level cube validation with specific, readable error messages
+- **Live validation:** after the first manual check, results update automatically whenever the cube changes
+- **Structured diagnostics and beginner-friendly guidance:** problems are grouped, explained in plain language, paired with a suggested fix, and backed by expandable technical details
+- **Visual error highlighting** in both the 2D face grid and the 3D view, using the same highlight data in both
+- **Warning counts** on the face selector and accessible warning symbols on stickers
+- **Diagnostic selection and jump-to-face controls** that switch the visible face and turn the 3D camera to it without scrolling the page
 - Interactive 3D view (Three.js) of the cube you entered, with rotation, zoom, and Reset view
 - Automatic solving with Kociemba's two-phase algorithm
 - Solver running in a Web Worker so the page stays responsive
 - Numbered solution steps with plain-English move instructions
 - Solutions verified in software by replaying every move before they are shown
-- Automated tests for the validator, move utilities, 3D layout, solver, move descriptions, and homepage cube helpers
+- Automated tests for the validator, validation diagnostics and guidance, highlight planning, move utilities, 3D layout, solver, move descriptions, and homepage cube helpers
 
 ## How It Works
 
@@ -49,9 +54,31 @@ Entry progress counts entered stickers only. It does not mean the cube is valid.
 
 Checks run in order and stop at the first level that fails. A cube is reported as valid only when all four levels pass. Passing validation means the entered colors could belong to a legal cube. It cannot show that you entered what your physical cube really looks like.
 
+The first validation is started manually with the **Validate cube** button and requires every sticker to be entered. After that, the result, guidance, and highlights update automatically as the cube changes.
+
+### Validation guidance and highlighting
+
+Validation results are turned into structured diagnostics, then grouped into short explanations with a suggested next step. The interface never changes the colors you entered; it only points out where to look.
+
+Highlights separate how certain the app is:
+
+| Highlight | Meaning | Symbol |
+|---|---|---|
+| Confirmed | This sticker belongs to a piece that cannot exist on a real cube | `!` (solid outline) |
+| Related | This sticker is connected to a problem but is not necessarily the one that is wrong | `!` (dashed outline) |
+| Missing | This sticker has not been entered yet | `?` (dashed neutral outline) |
+
+When several highlights overlap, Confirmed takes priority over Related, and Related over Missing. Symbols and text labels are used in addition to color, so the meaning does not depend on color perception alone.
+
+Global problems, such as a twisted corner, a flipped edge, or a swap-parity error, cannot be traced to a specific sticker. They are explained in the guidance panel but deliberately produce no sticker highlights, so the app does not point at stickers that may be correct.
+
+Selecting a diagnostic highlights its stickers in the 2D grid and the 3D view and turns to an affected face. Each affected face also has a **Show face** button. Face tabs show a warning count, and selections are cleared automatically when the cube is edited, undone, or reset.
+
 ### Interactive 3D view
 
 The 3D view draws the cube you entered. The 54 stickers have fixed positions taken from the same geometry the move utilities use, so the picture cannot drift away from the cube state. Entered colors appear immediately, and stickers you have not entered are shown in gray. Rotating or zooming moves only the camera and never changes the cube.
+
+Validation highlights are drawn as rings and corner brackets on pre-created meshes that share geometry and materials. Updating highlights changes visibility and style only, so the scene is never rebuilt. Focus requests use the shape `{ face, nonce }`, where a changing `nonce` allows the same face to be focused repeatedly.
 
 ### Automatic solving
 
@@ -114,14 +141,14 @@ CubeVision/
 │   └── printScramble.js        Prints a scrambled cube as colors for testing
 ├── src/
 │   ├── components/
-│   │   ├── CubeInput.jsx       Six-face entry, validation, and solver interface
-│   │   ├── CubeViewer.jsx      3D view of the entered cube
+│   │   ├── CubeInput.jsx       Six-face entry, validation, guidance, and solver interface
+│   │   ├── CubeViewer.jsx      3D view of the entered cube, with highlights and camera focus
 │   │   ├── Features.jsx        Feature overview
 │   │   ├── Hero.jsx            Main intro section
 │   │   ├── HeroCube.jsx        Decorative Fluid Bloom cube on the homepage
 │   │   └── Navbar.jsx          Navigation bar and mobile menu
 │   ├── three/
-│   │   ├── cubeScene.js        Three.js scene for the entered cube
+│   │   ├── cubeScene.js        Three.js scene for the entered cube, including highlights
 │   │   ├── fluidEffect.js      GPU dye simulation for Fluid Bloom
 │   │   └── heroCubeScene.js    Three.js scene for the homepage cube
 │   ├── utils/
@@ -129,10 +156,12 @@ CubeVision/
 │   │   ├── cubeMoves.js            Legal face turns on the cube state
 │   │   ├── cubeSolver.js           Solver engine (validate, solve, verify)
 │   │   ├── cubeSolver.worker.js    Web Worker entry point
-│   │   ├── cubeValidator.js        Four-level cube validation
+│   │   ├── cubeValidator.js        Four-level validation and structured diagnostics
 │   │   ├── describeMove.js         Plain-English move descriptions
 │   │   ├── heroCubeMath.js         Helpers for the homepage cube
+│   │   ├── highlightPlan.js        Sticker indexing, highlight styles, and camera focus direction
 │   │   ├── solveCubeAsync.js       Promise wrapper around the worker
+│   │   ├── validationGuidance.js   Grouped explanations, hints, and highlight selection
 │   │   └── *.test.js               Automated tests for the files above
 │   ├── App.css
 │   ├── App.jsx
@@ -189,7 +218,9 @@ npm test
 npm run lint
 ```
 
-The automated tests cover the cube validator, the move utilities, the 3D sticker layout, the solver, the move descriptions, and the homepage cube helpers. The React interface and the WebGL scenes have no automated tests, so they are checked manually in the browser.
+The automated tests cover the cube validator and its structured diagnostics, the validation guidance, the highlight planning helpers, the move utilities, the 3D sticker layout, the solver, the move descriptions, and the homepage cube helpers. The last full test run passed all 69 tests. ESLint and the production build completed without errors after the final changes to the validation interface.
+
+The React interface and the WebGL scenes have no automated tests, so they are checked manually in the browser. Final browser and production-preview checks for Phase A.2 are part of the pull request review (see Roadmap).
 
 ## Production Build and Preview
 
@@ -231,17 +262,17 @@ The patch lives in `patches/cubejs+1.3.2.patch` and is applied automatically by 
 - [x] Beginner-friendly move instructions
 - [x] Interactive 3D view of the entered cube
 - [x] Fluid Bloom homepage cube
+- [x] Structured validation diagnostics and beginner-friendly guidance logic
+- [x] 3D validation error highlighting and camera focusing
+
+**In review (Phase A.2, Pull Request #10, Issue #9)**
+
+- [x] Interactive 2D validation highlighting, face warning counts, and grouped guidance panel (implemented)
+- [ ] Final browser testing, production preview check, and merge into `main`
 
 **In Progress (feature branch)**
 
-- [x] Structured validation diagnostics
-- [x] Beginner-friendly validation guidance logic
-- [x] 3D validation error highlighting
-- [ ] Interactive 2D validation highlighting and guidance
-- [ ] Final integration testing and merge into main
-
-**Planned**
-- [ ] Animated, step-by-step solution playback
+- [ ] **Next: Phase B, animated step-by-step solution playback** (animated moves, play and pause, previous and next move, step counter, playback speed, synchronized move instructions)
 - [ ] Beginner layer-by-layer lessons
 - [ ] Webcam-based cube scanning with manual correction
 - [ ] Camera-assisted move verification with rescan fallback
@@ -252,7 +283,9 @@ The patch lives in `patches/cubejs+1.3.2.patch` and is applied automatically by 
 
 - There is no solution animation or webcam scanning yet.
 - Colors must be entered by hand, and the app cannot check them against a physical cube.
-- Validation messages can be long and technical for badly mixed-up input. Visual highlighting is in development and has not yet been merged into main.
+- The first validation requires every sticker to be entered. Live updates and missing-sticker markers apply only after that first check.
+- Twist, flip, and parity errors are explained but cannot be traced to specific stickers, so they are not highlighted.
+- Related highlights show stickers connected to a problem, not stickers proven to be wrong.
 - Solutions come from a general-purpose algorithm and do not teach a beginner method.
 - The first solve can take several seconds while the solver initializes.
 - The 3D code is a large lazy-loaded file, and the build reports a chunk-size warning.
