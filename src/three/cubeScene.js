@@ -11,6 +11,7 @@ import {
   Color,
   DirectionalLight,
   DoubleSide,
+  Group,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -27,12 +28,15 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { getStickerPlacements } from '../utils/cubeLayout.js'
 import { FACE_IDS } from '../utils/cubeValidator.js'
 import { focusDirection } from '../utils/highlightPlan.js'
+import { applyMove } from '../utils/cubeMoves.js'
+import { parseMove } from '../utils/solutionPlayback.js'
 
 const CUBIE_SIZE = 0.96
 const STICKER_SIZE = 0.82
 const STICKER_RADIUS = 0.12
 const STICKER_LIFT = 0.004
 const HOME_POSITION = [5, 4.3, 6]
+const PLACEMENTS = getStickerPlacements()
 
 const COLOR_NAMES = ['white', 'yellow', 'red', 'orange', 'blue', 'green']
 
@@ -171,13 +175,20 @@ export class CubeScene {
       })
     }
 
+    // The group that carries one layer while it turns (see animateMove).
+    this.pivot = new Group()
+    this.scene.add(this.pivot)
+    this.animation = null
+
     // 27 black pieces.
+    this.bodies = []
     for (let x = -1; x <= 1; x++) {
       for (let y = -1; y <= 1; y++) {
         for (let z = -1; z <= 1; z++) {
           const body = new Mesh(bodyGeometry, this.bodyMaterial)
           body.position.set(x, y, z)
           this.scene.add(body)
+          this.bodies.push(body)
         }
       }
     }
@@ -198,6 +209,8 @@ export class CubeScene {
 
   // cube: { U: [9], R: [9], ... } with color names, or null for "not entered".
   setCubeState(cube) {
+    this.animation?.cancel() // a new cube ends any running turn
+    this.cubeState = cube
     this.stickers.forEach((sticker, flatIndex) => {
       const faceId = FACE_IDS[Math.floor(flatIndex / 9)]
       const color = cube[faceId]?.[flatIndex % 9]
@@ -253,6 +266,72 @@ export class CubeScene {
       ring.visible = true
     })
     this.requestRender()
+  }
+
+  // Animates one layer turn, e.g. "R", "R'" or "R2". Resolves true when
+  // finished, false if it was ignored (busy) or cancelled. At the end the
+  // stickers snap to the post-move colors, which looks identical if the
+  // direction is right. Only the displayed cube changes, never React state.
+  animateMove(move, durationMs = 600) {
+    if (this.disposed || this.animation || !this.cubeState) {
+      return Promise.resolve(false)
+    }
+    const { face, quarterTurns, clockwise } = parseMove(move)
+    const nextCube = applyMove(this.cubeState, move)
+
+    if (durationMs <= 0) {
+      this.setCubeState(nextCube)
+      return Promise.resolve(true)
+    }
+
+    // Axis points out of the face, the same one cubeMoves.js turns around.
+    const axis = new Vector3(
+      ...PLACEMENTS[FACE_IDS.indexOf(face) * 9 + 4].normal
+    )
+    const inLayer = ([x, y, z]) =>
+      Math.round(axis.x * x + axis.y * y + axis.z * z) === 1
+
+    const layer = this.bodies.filter((body) =>
+      inLayer(body.position.toArray())
+    )
+    PLACEMENTS.forEach((placement, i) => {
+      if (inLayer(placement.position)) {
+        layer.push(this.stickers[i], this.highlightMeshes[i])
+      }
+    })
+
+    // cubeMoves.js: clockwise (seen from outside) = -90 degrees about the axis.
+    const totalAngle = (clockwise ? -1 : 1) * (Math.PI / 2) * quarterTurns
+
+    return new Promise((resolve) => {
+      const start = performance.now()
+
+      const finish = (completed) => {
+        cancelAnimationFrame(this.animation.frame)
+        this.animation = null
+        this.pivot.quaternion.identity()
+        layer.forEach((mesh) => this.scene.add(mesh)) // back to the scene
+        if (completed) this.setCubeState(nextCube)
+        else this.requestRender()
+        resolve(completed)
+      }
+
+      const tick = () => {
+        const t = Math.min((performance.now() - start) / durationMs, 1)
+        const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+        this.pivot.quaternion.setFromAxisAngle(axis, totalAngle * eased)
+        if (t < 1) {
+          this.animation.frame = requestAnimationFrame(tick)
+          this.requestRender()
+        } else {
+          finish(true)
+        }
+      }
+
+      this.animation = { frame: 0, cancel: () => finish(false) }
+      layer.forEach((mesh) => this.pivot.add(mesh))
+      this.animation.frame = requestAnimationFrame(tick)
+    })
   }
 
   // Turns the camera to look at a face. Instant, and moves only the camera.
@@ -312,6 +391,7 @@ export class CubeScene {
 
   dispose() {
     this.disposed = true
+    this.animation?.cancel()
     cancelAnimationFrame(this.frame)
     this.resizeObserver.disconnect()
     this.controls.dispose()
