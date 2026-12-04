@@ -2,7 +2,15 @@ import {
   buildHighlightStyles,
   stickerToFlatIndex,
 } from '../utils/highlightPlan'
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  SPEEDS,
+  createPlaybackState,
+  getCubeAtStep,
+  getMoveDuration,
+  invertMove,
+  playbackReducer,
+} from '../utils/solutionPlayback'
 import { solveCubeAsync, warmUpSolver } from '../utils/solveCubeAsync'
 import CubeViewer from './CubeViewer'
 import {
@@ -20,6 +28,7 @@ import {
 const CENTER_INDEX = 4
 const EDITABLE_PER_FACE = 8
 const STICKERS_PER_COLOR = 9
+const EMPTY_MOVES = []
 
 const COLORS = [
   { name: 'white', label: 'White' },
@@ -123,6 +132,13 @@ function CubeInput() {
   //   outcome?: <solver output>, message?: <text> }
   const [solution, setSolution] = useState(null)
   const confirmRef = useRef(null)
+    // Solution playback. The entered cube is never changed by playback.
+  const [playback, setPlayback] = useState(() => createPlaybackState(0))
+  const [playbackFor, setPlaybackFor] = useState(EMPTY_MOVES)
+  const [moveRequest, setMoveRequest] = useState(null)
+  const [animating, setAnimating] = useState(false)
+  const pendingRef = useRef(null) // { nonce, kind: 'forward' | 'back' }
+  const nonceRef = useRef(0)
 
   // Everything below is calculated from state, never stored separately.
   const selectedFace = FACES.find((face) => face.id === selectedFaceId)
@@ -165,7 +181,58 @@ function CubeInput() {
   // changed is stored, but never shown, because its cube no longer matches.
   const solveEntry = solution && solution.cube === cube ? solution : null
   const isSolving = solveEntry !== null && solveEntry.status === 'loading'
-  const canSolve = result !== null && result.status === 'valid' && !isSolving
+    const canSolve =
+    result !== null && result.status === 'valid' && !isSolving && !animating
+      // The moves to play, or none. Changes whenever the solution stops
+  // matching the entered cube, which resets playback.
+  const playbackMoves = useMemo(
+    () =>
+      solveEntry &&
+      solveEntry.status === 'done' &&
+      solveEntry.outcome.status === 'solved' &&
+      !solveEntry.outcome.alreadySolved
+        ? solveEntry.outcome.moves
+        : EMPTY_MOVES,
+    [solveEntry]
+  )
+  if (playbackFor !== playbackMoves) {
+    setPlaybackFor(playbackMoves)
+    setPlayback(createPlaybackState(playbackMoves.length, playback.speed))
+  }
+  const safeStep = Math.min(playback.step, playbackMoves.length)
+  // Memoized on purpose: a new object every render would cancel animations.
+  const viewerCube = useMemo(
+    () =>
+      playbackMoves.length > 0
+        ? getCubeAtStep(cube, playbackMoves, safeStep)
+        : cube,
+    [cube, playbackMoves, safeStep]
+  )
+
+  const startMove = useCallback(
+    (move, kind) => {
+      nonceRef.current += 1
+      const nonce = nonceRef.current
+      const reducedMotion = window.matchMedia(
+        '(prefers-reduced-motion: reduce)'
+      ).matches
+      pendingRef.current = { nonce, kind }
+      setAnimating(true)
+      setMoveRequest({
+        move,
+        nonce,
+        duration: getMoveDuration(playback.speed, reducedMotion),
+      })
+    },
+    [playback.speed]
+  )
+
+  // While playing, request the next move as soon as the last one finished.
+  useEffect(() => {
+    if (!playback.playing || animating) return
+    if (playback.step >= playbackMoves.length) return
+    startMove(playbackMoves[playback.step], 'forward')
+  }, [playback.playing, playback.step, animating, playbackMoves, startMove])
 
   const view = FACE_VIEWS[selectedFaceId]
   function describeNeighbor(side) {
@@ -324,6 +391,57 @@ function CubeInput() {
       </div>
     )
   }
+    function dispatchPlayback(action) {
+    setPlayback((current) => playbackReducer(current, action))
+  }
+
+  // Called by the viewer when a move ends. The step changes only here.
+  function handleMoveComplete({ nonce, completed }) {
+    const pending = pendingRef.current
+    if (!pending || pending.nonce !== nonce) return // stale or reset
+    pendingRef.current = null
+    setAnimating(false)
+    if (!completed) {
+      dispatchPlayback({ type: 'pause' })
+      return
+    }
+    setPlayback((current) =>
+      playbackReducer(current, {
+        type:
+          pending.kind === 'back'
+            ? 'previous'
+            : current.playing
+              ? 'advance'
+              : 'next',
+      })
+    )
+  }
+
+  function handleTogglePlay() {
+    dispatchPlayback({ type: 'toggle' })
+  }
+
+  function handleNext() {
+    if (animating || safeStep >= playbackMoves.length) return
+    dispatchPlayback({ type: 'pause' })
+    startMove(playbackMoves[safeStep], 'forward')
+  }
+
+  function handlePrevious() {
+    if (animating || safeStep <= 0) return
+    dispatchPlayback({ type: 'pause' })
+    startMove(invertMove(playbackMoves[safeStep - 1]), 'back')
+  }
+
+  function handleResetPlayback() {
+    pendingRef.current = null // a cancelled turn is then ignored
+    setAnimating(false)
+    dispatchPlayback({ type: 'reset' })
+  }
+
+  function handleSpeedChange(event) {
+    dispatchPlayback({ type: 'setSpeed', speed: Number(event.target.value) })
+  }
   async function handleSolve() {
     if (!canSolve) return
 
@@ -422,6 +540,62 @@ function CubeInput() {
           {centers.F} center facing you. Clockwise and counterclockwise always
           mean as you look straight at the face being turned.
         </p>
+                <div className="playback" role="group" aria-label="Solution playback">
+          <p className="playback-status" aria-live="polite">
+            Step {safeStep} of {outcome.moves.length}
+            {safeStep < outcome.moves.length
+              ? ` · Next move: ${outcome.moves[safeStep]}`
+              : ' · Solution complete'}
+          </p>
+          <div className="playback-controls">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleResetPlayback}
+              disabled={safeStep === 0}
+            >
+              Reset playback
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handlePrevious}
+              disabled={safeStep === 0 || animating}
+            >
+              Previous move
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={handleTogglePlay}
+              disabled={animating && !playback.playing}
+            >
+              {playback.playing
+                ? 'Pause'
+                : safeStep >= outcome.moves.length
+                  ? 'Replay'
+                  : 'Play'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleNext}
+              disabled={safeStep >= outcome.moves.length || animating}
+            >
+              Next move
+            </button>
+            <label className="playback-speed">
+              Speed
+              <select value={playback.speed} onChange={handleSpeedChange}>
+                {SPEEDS.map((speed) => (
+                  <option key={speed} value={speed}>
+                    {speed}x
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
         <ol className="solution-steps">
           {outcome.moves.map((move, index) => (
             <li key={`${index}-${move}`} className="solution-step">
@@ -718,10 +892,12 @@ function CubeInput() {
           </div>
         </div>
 
-        <CubeViewer
-          cube={cube}
+               <CubeViewer
+          cube={viewerCube}
           highlights={highlights}
           focusRequest={focusRequest}
+          moveRequest={moveRequest}
+          onMoveComplete={handleMoveComplete}
         />
       </div>
 

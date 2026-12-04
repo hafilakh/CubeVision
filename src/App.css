@@ -1297,3 +1297,49 @@
     flex: 1 1 100%;
   }
 }
+
+/* ---- Solution playback ---- */
+.playback {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.playback-status {
+  margin: 0;
+  font-weight: 600;
+}
+
+.playback-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.playback-controls button {
+  min-height: 44px;
+}
+
+.playback-speed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+
+.playback-speed select {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: inherit;
+  font: inherit;
+}
+
+@media (max-width: 480px) {
+  .playback-controls button {
+    flex: 1 1 40%;
+  }
+}
