@@ -1,8 +1,8 @@
 # CubeVision
 
-A browser-based tool that helps people learn to solve a real 3×3 Rubik's Cube. Enter the colors of your cube, check that the cube is physically possible, see exactly where a mistake may be, view the cube in 3D, and get a computed solution with plain-English instructions for every move.
+A browser-based tool that helps people learn to solve a real 3×3 Rubik's Cube. Enter the colors of your cube, check that the cube is physically possible, see exactly where a mistake may be, view the cube in 3D, and get a computed solution with plain-English instructions and an animated step-by-step playback.
 
-> **Project status: in active development.** Manual cube entry, validation with visual error guidance, automatic solving, and an interactive 3D view work today. Interactive validation highlighting and guidance (Phase A.2) is implemented and in pull request review. Animated solution playback, layer-by-layer lessons, webcam scanning, and verification of physical moves are **planned and not yet implemented**.
+> **Project status: in active development.** Manual cube entry, validation with visual error guidance, automatic solving, an interactive 3D view, and animated solution playback work today. Layer-by-layer lessons, webcam scanning, and verification of physical moves are **planned and not yet implemented**.
 
 ## Purpose
 
@@ -28,8 +28,9 @@ The current solver produces an efficient solution computed by a general algorith
 - Automatic solving with Kociemba's two-phase algorithm
 - Solver running in a Web Worker so the page stays responsive
 - Numbered solution steps with plain-English move instructions
+- **Animated solution playback:** real layer turns for all 18 standard moves, with Play and Pause, Previous and Next move, Reset playback, adjustable speed, a step counter, and a written-step list that highlights completed, current, and upcoming moves
 - Solutions verified in software by replaying every move before they are shown
-- Automated tests for the validator, validation diagnostics and guidance, highlight planning, move utilities, 3D layout, solver, move descriptions, and homepage cube helpers
+- Automated tests for the validator, validation diagnostics and guidance, highlight planning, solution playback logic, move utilities, 3D layout, solver, move descriptions, and homepage cube helpers
 
 ## How It Works
 
@@ -91,6 +92,19 @@ After a cube passes validation, the solver:
 
 Already-solved cubes are reported as such, and incomplete or invalid cubes are rejected before the solver runs. The first solve can take several seconds while the solver prepares its lookup tables.
 
+### Animated solution playback
+
+After a solution is found, the 3D view can play it move by move.
+
+- **Controls:** Play and Pause, Previous move, Next move, Reset playback, and a speed selector (0.5x to 2x). Replay appears once the solution is complete. With focus inside the controls, the Left and Right arrow keys step and Home resets.
+- **Written steps:** the numbered list marks completed, current, and upcoming moves, and scrolls only its own container to keep the current step in view.
+- **Original cube preserved:** the cube you entered is never changed by playback. The 3D view shows the cube after the first N moves, calculated from your entered cube, and Reset playback returns to it.
+- **Consistency:** each move is one animation. The step counter changes only after the viewer reports that the move finished, so animations cannot overlap and a cancelled or stale animation cannot leave the step count out of sync. Editing the cube, or solving again, invalidates the playback.
+- **Accessibility:** controls are keyboard operable, the step counter is announced politely, and the current step is exposed with `aria-current`. With reduced motion enabled, moves are instant and Play pauses briefly between them.
+- **Fallback:** if the 3D view is unavailable, playback still steps through the written solution without animation.
+
+The animation reuses the existing 3D meshes. For each move, the nine stickers and pieces of the turning layer are grouped under a temporary pivot, rotated about the face's axis using the same direction convention as the move utilities, and then returned to the scene with the updated colors. The scene is never rebuilt. The playback logic itself (`solutionPlayback.js`) is plain JavaScript with automated tests.
+
 ### Web Worker architecture
 
 ```text
@@ -141,14 +155,14 @@ CubeVision/
 │   └── printScramble.js        Prints a scrambled cube as colors for testing
 ├── src/
 │   ├── components/
-│   │   ├── CubeInput.jsx       Six-face entry, validation, guidance, and solver interface
-│   │   ├── CubeViewer.jsx      3D view of the entered cube, with highlights and camera focus
+│   │   ├── CubeInput.jsx       Six-face entry, validation, guidance, solver, and playback controls
+│   │   ├── CubeViewer.jsx      3D view with highlights, camera focus, and move requests
 │   │   ├── Features.jsx        Feature overview
 │   │   ├── Hero.jsx            Main intro section
 │   │   ├── HeroCube.jsx        Decorative Fluid Bloom cube on the homepage
 │   │   └── Navbar.jsx          Navigation bar and mobile menu
 │   ├── three/
-│   │   ├── cubeScene.js        Three.js scene for the entered cube, including highlights
+│   │   ├── cubeScene.js        Three.js scene for the entered cube: highlights and layer animation
 │   │   ├── fluidEffect.js      GPU dye simulation for Fluid Bloom
 │   │   └── heroCubeScene.js    Three.js scene for the homepage cube
 │   ├── utils/
@@ -160,6 +174,7 @@ CubeVision/
 │   │   ├── describeMove.js         Plain-English move descriptions
 │   │   ├── heroCubeMath.js         Helpers for the homepage cube
 │   │   ├── highlightPlan.js        Sticker indexing, highlight styles, and camera focus direction
+│   │   ├── solutionPlayback.js     Move parsing, step states, and playback state logic
 │   │   ├── solveCubeAsync.js       Promise wrapper around the worker
 │   │   ├── validationGuidance.js   Grouped explanations, hints, and highlight selection
 │   │   └── *.test.js               Automated tests for the files above
@@ -218,9 +233,9 @@ npm test
 npm run lint
 ```
 
-The automated tests cover the cube validator and its structured diagnostics, the validation guidance, the highlight planning helpers, the move utilities, the 3D sticker layout, the solver, the move descriptions, and the homepage cube helpers. The last full test run passed all 69 tests. ESLint and the production build completed without errors after the final changes to the validation interface.
+The automated tests cover the cube validator and its structured diagnostics, the validation guidance, the highlight planning helpers, the solution playback logic (move parsing, reverse moves, step states, reset, and playback state transitions), the move utilities, the 3D sticker layout, the solver, the move descriptions, and the homepage cube helpers.
 
-The React interface and the WebGL scenes have no automated tests, so they are checked manually in the browser. Final browser and production-preview checks for Phase A.2 are part of the pull request review (see Roadmap).
+The React interface and the WebGL scenes have no automated tests, so they are checked manually in the browser, including the animated playback, keyboard use, reduced-motion behavior, and a narrow mobile layout.
 
 ## Production Build and Preview
 
@@ -262,17 +277,12 @@ The patch lives in `patches/cubejs+1.3.2.patch` and is applied automatically by 
 - [x] Beginner-friendly move instructions
 - [x] Interactive 3D view of the entered cube
 - [x] Fluid Bloom homepage cube
-- [x] Structured validation diagnostics and beginner-friendly guidance logic
-- [x] 3D validation error highlighting and camera focusing
+- [x] Structured validation diagnostics and beginner-friendly guidance
+- [x] 2D and 3D validation error highlighting, face warning counts, and camera focusing (Phase A.2)
+- [x] Animated step-by-step solution playback (Phase B)
 
-**In review (Phase A.2, Pull Request #10, Issue #9)**
+**Planned**
 
-- [x] Interactive 2D validation highlighting, face warning counts, and grouped guidance panel (implemented)
-- [ ] Final browser testing, production preview check, and merge into `main`
-
-**In Progress (feature branch)**
-
-- [ ] **Next: Phase B, animated step-by-step solution playback** (animated moves, play and pause, previous and next move, step counter, playback speed, synchronized move instructions)
 - [ ] Beginner layer-by-layer lessons
 - [ ] Webcam-based cube scanning with manual correction
 - [ ] Camera-assisted move verification with rescan fallback
@@ -281,11 +291,11 @@ The patch lives in `patches/cubejs+1.3.2.patch` and is applied automatically by 
 
 ## Known Limitations
 
-- There is no solution animation or webcam scanning yet.
-- Colors must be entered by hand, and the app cannot check them against a physical cube.
+- There is no webcam scanning yet. Colors must be entered by hand, and the app cannot check them against a physical cube.
 - The first validation requires every sticker to be entered. Live updates and missing-sticker markers apply only after that first check.
 - Twist, flip, and parity errors are explained but cannot be traced to specific stickers, so they are not highlighted.
 - Related highlights show stickers connected to a problem, not stickers proven to be wrong.
+- Playback steps through the solution one move at a time. There is no scrubbing to an arbitrary step, and the 3D view needs WebGL 2 to animate.
 - Solutions come from a general-purpose algorithm and do not teach a beginner method.
 - The first solve can take several seconds while the solver initializes.
 - The 3D code is a large lazy-loaded file, and the build reports a chunk-size warning.
