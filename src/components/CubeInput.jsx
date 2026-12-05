@@ -2,7 +2,15 @@ import {
   buildHighlightStyles,
   stickerToFlatIndex,
 } from '../utils/highlightPlan'
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  SPEEDS,
+  createPlaybackState,
+  getCubeAtStep,
+  getMoveDuration,
+  invertMove,
+  playbackReducer,
+} from '../utils/solutionPlayback'
 import { solveCubeAsync, warmUpSolver } from '../utils/solveCubeAsync'
 import CubeViewer from './CubeViewer'
 import {
@@ -20,6 +28,7 @@ import {
 const CENTER_INDEX = 4
 const EDITABLE_PER_FACE = 8
 const STICKERS_PER_COLOR = 9
+const EMPTY_MOVES = []
 
 const COLORS = [
   { name: 'white', label: 'White' },
@@ -47,6 +56,13 @@ const LEVEL_STATUS_TEXT = {
   passed: 'Passed',
   failed: 'Failed',
   skipped: 'Not checked',
+}
+
+function prefersReducedMotion() {
+  return (
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
 }
 
 function createEmptyFace(centerColor) {
@@ -89,6 +105,7 @@ function getCenterColors(cube) {
     ])
   )
 }
+
 // Turns guidance.groups into [{ id, title, items }], skipping empty groups.
 function normalizeGroups(guidance) {
   if (!guidance || !guidance.groups) return []
@@ -107,6 +124,7 @@ function normalizeGroups(guidance) {
     })
     .filter((group) => group.items.length > 0)
 }
+
 function CubeInput() {
   // All six faces live in one object: { U: [9], D: [9], F: [9], ... }
   const [cube, setCube] = useState(createEmptyCube)
@@ -123,6 +141,14 @@ function CubeInput() {
   //   outcome?: <solver output>, message?: <text> }
   const [solution, setSolution] = useState(null)
   const confirmRef = useRef(null)
+  // Solution playback. The entered cube is never changed by playback.
+  const [playback, setPlayback] = useState(() => createPlaybackState(0))
+  const [playbackFor, setPlaybackFor] = useState(EMPTY_MOVES)
+  const [moveRequest, setMoveRequest] = useState(null)
+  const [animating, setAnimating] = useState(false)
+  const pendingRef = useRef(null) // { nonce, kind: 'forward' | 'back' }
+  const nonceRef = useRef(0)
+  const stepsRef = useRef(null) // the scrollable written-steps list
 
   // Everything below is calculated from state, never stored separately.
   const selectedFace = FACES.find((face) => face.id === selectedFaceId)
@@ -145,9 +171,7 @@ function CubeInput() {
   const isComplete = missingByFace.length === 0
   // Automatically validate after the first manual check.
   const result = validationEnabled ? validateCube(cube) : null
-  const guidance = result
-    ? buildValidationGuidance(cube, result)
-    : null
+  const guidance = result ? buildValidationGuidance(cube, result) : null
 
   const guidanceGroups = normalizeGroups(guidance)
   const guidanceItems = guidanceGroups.flatMap((group) => group.items)
@@ -165,7 +189,93 @@ function CubeInput() {
   // changed is stored, but never shown, because its cube no longer matches.
   const solveEntry = solution && solution.cube === cube ? solution : null
   const isSolving = solveEntry !== null && solveEntry.status === 'loading'
-  const canSolve = result !== null && result.status === 'valid' && !isSolving
+  const canSolve =
+    result !== null &&
+    result.status === 'valid' &&
+    !isSolving &&
+    !animating &&
+    !playback.playing
+
+  // The moves to play, or none. Changes whenever the solution stops
+  // matching the entered cube, which resets playback.
+  const playbackMoves = useMemo(
+    () =>
+      solveEntry &&
+      solveEntry.status === 'done' &&
+      solveEntry.outcome.status === 'solved' &&
+      !solveEntry.outcome.alreadySolved
+        ? solveEntry.outcome.moves
+        : EMPTY_MOVES,
+    [solveEntry]
+  )
+  if (playbackFor !== playbackMoves) {
+    setPlaybackFor(playbackMoves)
+    setPlayback(createPlaybackState(playbackMoves.length, playback.speed))
+  }
+  const safeStep = Math.min(playback.step, playbackMoves.length)
+  // Memoized on purpose: a new object every render would cancel animations.
+  const viewerCube = useMemo(
+    () =>
+      playbackMoves.length > 0
+        ? getCubeAtStep(cube, playbackMoves, safeStep)
+        : cube,
+    [cube, playbackMoves, safeStep]
+  )
+
+  const startMove = useCallback(
+    (move, kind) => {
+      nonceRef.current += 1
+      const nonce = nonceRef.current
+      pendingRef.current = { nonce, kind }
+      setAnimating(true)
+      setMoveRequest({
+        move,
+        nonce,
+        duration: getMoveDuration(playback.speed, prefersReducedMotion()),
+      })
+    },
+    [playback.speed]
+  )
+
+  // Keep the current instruction in view by scrolling only the steps list.
+  // (scrollIntoView is avoided because it can scroll the whole page.)
+  useEffect(() => {
+    const list = stepsRef.current
+    if (!list) return
+    const behavior = prefersReducedMotion() ? 'auto' : 'smooth'
+
+    if (safeStep === 0) {
+      list.scrollTo({ top: 0, behavior })
+      return
+    }
+    const item =
+      list.querySelector('[aria-current="step"]') ?? list.lastElementChild
+    if (!item) return
+    const top = item.offsetTop - (list.clientHeight - item.clientHeight) / 2
+    list.scrollTo({ top: Math.max(0, top), behavior })
+  }, [safeStep, playbackMoves])
+
+  // While playing, request the next move as soon as the last one finished.
+  // With reduced motion, moves are instant, so wait between them instead.
+  useEffect(() => {
+    if (!playback.playing || animating) return
+    if (playback.step >= playbackMoves.length) return
+    const delay = prefersReducedMotion()
+      ? getMoveDuration(playback.speed, false)
+      : 0
+    const timer = setTimeout(
+      () => startMove(playbackMoves[playback.step], 'forward'),
+      delay
+    )
+    return () => clearTimeout(timer)
+  }, [
+    playback.playing,
+    playback.step,
+    playback.speed,
+    animating,
+    playbackMoves,
+    startMove,
+  ])
 
   const view = FACE_VIEWS[selectedFaceId]
   function describeNeighbor(side) {
@@ -227,9 +337,10 @@ function CubeInput() {
     setValidationEnabled(true)
     // Start the solver's one-time setup early, so Solve feels faster.
     if (outcome.status === 'valid') {
-      warmUpSolver().catch(() => { })
+      warmUpSolver().catch(() => {})
     }
   }
+
   // nonce changes on every request, so focusing the same face twice works.
   function jumpToFace(faceId) {
     setSelectedFaceId(faceId)
@@ -324,6 +435,78 @@ function CubeInput() {
       </div>
     )
   }
+
+  function dispatchPlayback(action) {
+    setPlayback((current) => playbackReducer(current, action))
+  }
+
+  // Called by the viewer when a move ends. The step changes only here.
+  function handleMoveComplete({ nonce, completed }) {
+    const pending = pendingRef.current
+    if (!pending || pending.nonce !== nonce) return // stale or reset
+    pendingRef.current = null
+    setAnimating(false)
+    if (!completed) {
+      dispatchPlayback({ type: 'pause' })
+      return
+    }
+    setPlayback((current) =>
+      playbackReducer(current, {
+        type:
+          pending.kind === 'back'
+            ? 'previous'
+            : current.playing
+              ? 'advance'
+              : 'next',
+      })
+    )
+  }
+
+  function handleTogglePlay() {
+    if (animating && !playback.playing) return
+    dispatchPlayback({ type: 'toggle' })
+  }
+
+  function handleNext() {
+    if (animating || safeStep >= playbackMoves.length) return
+    dispatchPlayback({ type: 'pause' })
+    startMove(playbackMoves[safeStep], 'forward')
+  }
+
+  function handlePrevious() {
+    if (animating || safeStep <= 0) return
+    dispatchPlayback({ type: 'pause' })
+    startMove(invertMove(playbackMoves[safeStep - 1]), 'back')
+  }
+
+  function handleResetPlayback() {
+    if (safeStep === 0) return
+    pendingRef.current = null // a cancelled turn is then ignored
+    setAnimating(false)
+    dispatchPlayback({ type: 'reset' })
+  }
+
+  function handleSpeedChange(event) {
+    dispatchPlayback({ type: 'setSpeed', speed: Number(event.target.value) })
+  }
+
+  // Shortcuts work only while focus is inside the playback controls,
+  // so they never interfere with typing or the 3D view's arrow keys.
+  function handlePlaybackKeyDown(event) {
+    if (event.target.tagName === 'SELECT') return
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      handleNext()
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      handlePrevious()
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      handleResetPlayback()
+    }
+  }
+
   async function handleSolve() {
     if (!canSolve) return
 
@@ -410,11 +593,14 @@ function CubeInput() {
     }
 
     const centers = getCenterColors(cube)
+    const total = outcome.moves.length
+    const atStart = safeStep === 0
+    const atEnd = safeStep >= total
+    const busyNotPlaying = animating && !playback.playing
     return (
       <div className="solution" role="region" aria-label="Solution">
         <h4>
-          Solution found: {outcome.moves.length}{' '}
-          {outcome.moves.length === 1 ? 'move' : 'moves'}
+          Solution found: {total} {total === 1 ? 'move' : 'moves'}
         </h4>
         <p className="solution-line">{outcome.moves.join(' ')}</p>
         <p className="solution-note">
@@ -422,14 +608,92 @@ function CubeInput() {
           {centers.F} center facing you. Clockwise and counterclockwise always
           mean as you look straight at the face being turned.
         </p>
-        <ol className="solution-steps">
-          {outcome.moves.map((move, index) => (
-            <li key={`${index}-${move}`} className="solution-step">
-              <span className="step-number">{index + 1}</span>
-              <span className="step-move">{move}</span>
-              <span className="step-text">{describeMove(move, centers)}</span>
-            </li>
-          ))}
+        <div
+          className="playback"
+          role="group"
+          aria-label="Solution playback"
+          onKeyDown={handlePlaybackKeyDown}
+        >
+          <p className="playback-status" aria-live="polite">
+            Step {safeStep} of {total}
+            {!atEnd
+              ? ` · Next move: ${outcome.moves[safeStep]}`
+              : ' · Solution complete'}
+          </p>
+          <div className="playback-controls">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleResetPlayback}
+              aria-disabled={atStart}
+            >
+              Reset playback
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handlePrevious}
+              aria-disabled={atStart || animating}
+            >
+              Previous move
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={handleTogglePlay}
+              aria-disabled={busyNotPlaying}
+            >
+              {playback.playing ? 'Pause' : atEnd ? 'Replay' : 'Play'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleNext}
+              aria-disabled={atEnd || animating}
+            >
+              Next move
+            </button>
+            <label className="playback-speed">
+              Speed
+              <select value={playback.speed} onChange={handleSpeedChange}>
+                {SPEEDS.map((speed) => (
+                  <option key={speed} value={speed}>
+                    {speed}x
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <p className="playback-hint">
+            Keyboard: with focus on these controls, Left arrow is previous,
+            Right arrow is next, and Home resets.
+          </p>
+        </div>
+        <ol className="solution-steps" ref={stepsRef}>
+          {outcome.moves.map((move, index) => {
+            const stepState =
+              index < safeStep
+                ? 'is-done'
+                : index === safeStep
+                  ? 'is-current'
+                  : 'is-upcoming'
+            return (
+              <li
+                key={`${index}-${move}`}
+                className={`solution-step ${stepState}`}
+                aria-current={stepState === 'is-current' ? 'step' : undefined}
+              >
+                {stepState !== 'is-upcoming' && (
+                  <span className="step-status">
+                    {stepState === 'is-done' ? 'Completed. ' : 'Current step. '}
+                  </span>
+                )}
+                <span className="step-number">{index + 1}</span>
+                <span className="step-move">{move}</span>
+                <span className="step-text">{describeMove(move, centers)}</span>
+              </li>
+            )
+          })}
         </ol>
       </div>
     )
@@ -456,8 +720,9 @@ function CubeInput() {
               : 0
             const warningLabel =
               warningCount > 0
-                ? `, ${warningCount} validation ${warningCount === 1 ? 'warning' : 'warnings'
-                }`
+                ? `, ${warningCount} validation ${
+                    warningCount === 1 ? 'warning' : 'warnings'
+                  }`
                 : ''
             return (
               <button
@@ -516,13 +781,16 @@ function CubeInput() {
                   <button
                     key={index}
                     type="button"
-                    className={`sticker ${color ? `cell-${color}` : 'sticker-empty'
-                      } ${isCenter ? 'sticker-locked' : ''} ${highlight ? `highlight-${highlight}` : ''
-                      }`}
+                    className={`sticker ${
+                      color ? `cell-${color}` : 'sticker-empty'
+                    } ${isCenter ? 'sticker-locked' : ''} ${
+                      highlight ? `highlight-${highlight}` : ''
+                    }`}
                     onClick={() => paintSticker(index)}
                     aria-disabled={isCenter}
-                    aria-label={`${describeSticker(selectedFace.name, index, color)}${highlight ? `, ${highlight} validation issue` : ''
-                      }`}
+                    aria-label={`${describeSticker(selectedFace.name, index, color)}${
+                      highlight ? `, ${highlight} validation issue` : ''
+                    }`}
                   >
                     {highlight && (
                       <span className="sticker-warning" aria-hidden="true">
@@ -542,8 +810,9 @@ function CubeInput() {
                 <button
                   key={color.name}
                   type="button"
-                  className={`swatch cell-${color.name} ${selectedColor === color.name ? 'is-selected' : ''
-                    }`}
+                  className={`swatch cell-${color.name} ${
+                    selectedColor === color.name ? 'is-selected' : ''
+                  }`}
                   onClick={() => setSelectedColor(color.name)}
                   aria-pressed={selectedColor === color.name}
                   aria-label={color.label}
@@ -599,8 +868,9 @@ function CubeInput() {
               {colorCounts.map((color) => (
                 <li
                   key={color.name}
-                  className={`color-count ${color.count > STICKERS_PER_COLOR ? 'is-over' : ''
-                    }`}
+                  className={`color-count ${
+                    color.count > STICKERS_PER_COLOR ? 'is-over' : ''
+                  }`}
                 >
                   <span
                     className={`count-dot cell-${color.name}`}
@@ -655,7 +925,7 @@ function CubeInput() {
                         ? 'Invalid: this cannot be a real cube yet'
                         : 'Incomplete: some stickers are missing'}
                   </h4>
-                                    {guidance && guidance.summary && (
+                  {guidance && guidance.summary && (
                     <p className="validation-summary">{guidance.summary}</p>
                   )}
 
@@ -673,7 +943,10 @@ function CubeInput() {
                     <summary>All four validation checks</summary>
                     <ol className="validation-levels">
                       {result.levels.map((level) => (
-                        <li key={level.id} className={`level is-${level.status}`}>
+                        <li
+                          key={level.id}
+                          className={`level is-${level.status}`}
+                        >
                           <span className="level-title">
                             {level.title}
                             <span className="level-status">
@@ -719,9 +992,11 @@ function CubeInput() {
         </div>
 
         <CubeViewer
-          cube={cube}
+          cube={viewerCube}
           highlights={highlights}
           focusRequest={focusRequest}
+          moveRequest={moveRequest}
+          onMoveComplete={handleMoveComplete}
         />
       </div>
 
@@ -752,4 +1027,4 @@ function CubeInput() {
   )
 }
 
-export default CubeInput
+export default CubeInput  

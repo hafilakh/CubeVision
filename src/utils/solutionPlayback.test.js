@@ -187,3 +187,69 @@ test('invalid speeds and unknown actions are ignored', () => {
   assert.equal(playbackReducer(state, { type: 'setSpeed', speed: 7 }), state)
   assert.equal(playbackReducer(state, { type: 'nope' }), state)
 })
+
+test('changing speed while playing keeps step and playing state', () => {
+  let state = playbackReducer(createPlaybackState(4), { type: 'play' })
+  state = playbackReducer(state, { type: 'advance' })
+  state = playbackReducer(state, { type: 'setSpeed', speed: 2 })
+  assert.deepEqual([state.step, state.playing, state.speed], [1, true, 2])
+})
+
+test('reset while playing stops playback, and a late advance is ignored', () => {
+  let state = playbackReducer(createPlaybackState(4), { type: 'play' })
+  state = playbackReducer(state, { type: 'advance' })
+  state = playbackReducer(state, { type: 'reset' })
+  assert.deepEqual([state.step, state.playing], [0, false])
+  assert.equal(playbackReducer(state, { type: 'advance' }), state)
+})
+
+test('rapid next and previous never leave the valid range', () => {
+  const actions = [
+    'next', 'next', 'previous', 'next', 'next', 'next', 'next', 'next',
+    'previous', 'previous', 'previous', 'previous', 'previous', 'previous',
+    'previous', 'previous',
+  ]
+  let state = createPlaybackState(5)
+  for (const type of actions) {
+    state = playbackReducer(state, { type })
+    assert.ok(state.step >= 0 && state.step <= 5, `step ${state.step}`)
+    assert.equal(state.playing, false)
+  }
+})
+
+test('every move changes a solved cube and four quarter turns restore it', () => {
+  ALL_MOVES.forEach((move) => {
+    assert.notDeepEqual(applyMove(solved, move), solved, move)
+  })
+  ;['U', 'R', 'F', 'D', 'L', 'B'].forEach((face) => {
+    let cube = solved
+    for (let i = 0; i < 4; i++) cube = applyMove(cube, face)
+    assert.deepEqual(cube, solved, face)
+  })
+})
+
+test('all 18 moves give 18 different cubes from a solved cube', () => {
+  const results = new Set(
+    ALL_MOVES.map((move) => JSON.stringify(applyMove(solved, move)))
+  )
+  assert.equal(results.size, 18)
+})
+
+test('playing forward then backward returns to the original cube', () => {
+  let cube = scrambled
+  solution.forEach((move) => {
+    cube = applyMove(cube, move)
+  })
+  for (let i = solution.length - 1; i >= 0; i--) {
+    cube = applyMove(cube, invertMove(solution[i]))
+  }
+  assert.deepEqual(cube, scrambled)
+})
+
+test('an empty solution cannot be played', () => {
+  let state = createPlaybackState(0)
+  for (const type of ['play', 'next', 'previous', 'advance', 'toggle']) {
+    state = playbackReducer(state, { type })
+    assert.deepEqual([state.step, state.playing], [0, false], type)
+  }
+})

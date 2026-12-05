@@ -1297,3 +1297,133 @@
     flex: 1 1 100%;
   }
 }
+
+/* ---- Solution playback ---- */
+.playback {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.playback-status {
+  margin: 0;
+  font-weight: 600;
+}
+
+.playback-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.playback-controls button {
+  min-height: 44px;
+}
+
+.playback-speed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+
+.playback-speed select {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: inherit;
+  font: inherit;
+}
+
+@media (max-width: 480px) {
+  .playback-controls button {
+    flex: 1 1 40%;
+  }
+}
+
+/* ---- Written steps follow the playback ---- */
+.solution-steps {
+  position: relative; /* lets the auto-scroll measure each step */
+  max-height: 340px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.solution-step.is-done {
+  opacity: 0.55;
+}
+
+.solution-step.is-current {
+  font-weight: 600;
+  background: rgba(245, 165, 36, 0.14);
+  box-shadow: inset 4px 0 0 #f5a524;
+  border-radius: 8px;
+}
+
+.solution-step.is-upcoming {
+  opacity: 0.9;
+}
+
+.step-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .solution-steps {
+    scroll-behavior: auto;
+  }
+}
+
+/* ---- Playback polish ---- */
+.playback-controls button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.playback-controls button:focus-visible,
+.playback-speed select:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.playback-controls button {
+  touch-action: manipulation;
+}
+
+.playback-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+@media (max-width: 480px) {
+  .solution-steps {
+    max-height: 260px;
+  }
+
+  .playback-speed {
+    flex: 1 1 100%;
+  }
+
+  .playback-speed select {
+    flex: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playback-controls button,
+  .solution-step {
+    transition: none;
+  }
+}
