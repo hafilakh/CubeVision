@@ -58,6 +58,13 @@ const LEVEL_STATUS_TEXT = {
   skipped: 'Not checked',
 }
 
+function prefersReducedMotion() {
+  return (
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
 function createEmptyFace(centerColor) {
   const face = Array(9).fill(null)
   face[CENTER_INDEX] = centerColor
@@ -98,6 +105,7 @@ function getCenterColors(cube) {
     ])
   )
 }
+
 // Turns guidance.groups into [{ id, title, items }], skipping empty groups.
 function normalizeGroups(guidance) {
   if (!guidance || !guidance.groups) return []
@@ -116,6 +124,7 @@ function normalizeGroups(guidance) {
     })
     .filter((group) => group.items.length > 0)
 }
+
 function CubeInput() {
   // All six faces live in one object: { U: [9], D: [9], F: [9], ... }
   const [cube, setCube] = useState(createEmptyCube)
@@ -162,9 +171,7 @@ function CubeInput() {
   const isComplete = missingByFace.length === 0
   // Automatically validate after the first manual check.
   const result = validationEnabled ? validateCube(cube) : null
-  const guidance = result
-    ? buildValidationGuidance(cube, result)
-    : null
+  const guidance = result ? buildValidationGuidance(cube, result) : null
 
   const guidanceGroups = normalizeGroups(guidance)
   const guidanceItems = guidanceGroups.flatMap((group) => group.items)
@@ -183,15 +190,20 @@ function CubeInput() {
   const solveEntry = solution && solution.cube === cube ? solution : null
   const isSolving = solveEntry !== null && solveEntry.status === 'loading'
   const canSolve =
-    result !== null && result.status === 'valid' && !isSolving && !animating
+    result !== null &&
+    result.status === 'valid' &&
+    !isSolving &&
+    !animating &&
+    !playback.playing
+
   // The moves to play, or none. Changes whenever the solution stops
   // matching the entered cube, which resets playback.
   const playbackMoves = useMemo(
     () =>
       solveEntry &&
-        solveEntry.status === 'done' &&
-        solveEntry.outcome.status === 'solved' &&
-        !solveEntry.outcome.alreadySolved
+      solveEntry.status === 'done' &&
+      solveEntry.outcome.status === 'solved' &&
+      !solveEntry.outcome.alreadySolved
         ? solveEntry.outcome.moves
         : EMPTY_MOVES,
     [solveEntry]
@@ -214,28 +226,23 @@ function CubeInput() {
     (move, kind) => {
       nonceRef.current += 1
       const nonce = nonceRef.current
-      const reducedMotion = window.matchMedia(
-        '(prefers-reduced-motion: reduce)'
-      ).matches
       pendingRef.current = { nonce, kind }
       setAnimating(true)
       setMoveRequest({
         move,
         nonce,
-        duration: getMoveDuration(playback.speed, reducedMotion),
+        duration: getMoveDuration(playback.speed, prefersReducedMotion()),
       })
     },
     [playback.speed]
   )
+
   // Keep the current instruction in view by scrolling only the steps list.
   // (scrollIntoView is avoided because it can scroll the whole page.)
   useEffect(() => {
     const list = stepsRef.current
     if (!list) return
-    const reducedMotion = window.matchMedia(
-      '(prefers-reduced-motion: reduce)'
-    ).matches
-    const behavior = reducedMotion ? 'auto' : 'smooth'
+    const behavior = prefersReducedMotion() ? 'auto' : 'smooth'
 
     if (safeStep === 0) {
       list.scrollTo({ top: 0, behavior })
@@ -247,12 +254,28 @@ function CubeInput() {
     const top = item.offsetTop - (list.clientHeight - item.clientHeight) / 2
     list.scrollTo({ top: Math.max(0, top), behavior })
   }, [safeStep, playbackMoves])
+
   // While playing, request the next move as soon as the last one finished.
+  // With reduced motion, moves are instant, so wait between them instead.
   useEffect(() => {
     if (!playback.playing || animating) return
     if (playback.step >= playbackMoves.length) return
-    startMove(playbackMoves[playback.step], 'forward')
-  }, [playback.playing, playback.step, animating, playbackMoves, startMove])
+    const delay = prefersReducedMotion()
+      ? getMoveDuration(playback.speed, false)
+      : 0
+    const timer = setTimeout(
+      () => startMove(playbackMoves[playback.step], 'forward'),
+      delay
+    )
+    return () => clearTimeout(timer)
+  }, [
+    playback.playing,
+    playback.step,
+    playback.speed,
+    animating,
+    playbackMoves,
+    startMove,
+  ])
 
   const view = FACE_VIEWS[selectedFaceId]
   function describeNeighbor(side) {
@@ -314,9 +337,10 @@ function CubeInput() {
     setValidationEnabled(true)
     // Start the solver's one-time setup early, so Solve feels faster.
     if (outcome.status === 'valid') {
-      warmUpSolver().catch(() => { })
+      warmUpSolver().catch(() => {})
     }
   }
+
   // nonce changes on every request, so focusing the same face twice works.
   function jumpToFace(faceId) {
     setSelectedFaceId(faceId)
@@ -411,6 +435,7 @@ function CubeInput() {
       </div>
     )
   }
+
   function dispatchPlayback(action) {
     setPlayback((current) => playbackReducer(current, action))
   }
@@ -438,6 +463,7 @@ function CubeInput() {
   }
 
   function handleTogglePlay() {
+    if (animating && !playback.playing) return
     dispatchPlayback({ type: 'toggle' })
   }
 
@@ -454,6 +480,7 @@ function CubeInput() {
   }
 
   function handleResetPlayback() {
+    if (safeStep === 0) return
     pendingRef.current = null // a cancelled turn is then ignored
     setAnimating(false)
     dispatchPlayback({ type: 'reset' })
@@ -462,6 +489,24 @@ function CubeInput() {
   function handleSpeedChange(event) {
     dispatchPlayback({ type: 'setSpeed', speed: Number(event.target.value) })
   }
+
+  // Shortcuts work only while focus is inside the playback controls,
+  // so they never interfere with typing or the 3D view's arrow keys.
+  function handlePlaybackKeyDown(event) {
+    if (event.target.tagName === 'SELECT') return
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      handleNext()
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      handlePrevious()
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      handleResetPlayback()
+    }
+  }
+
   async function handleSolve() {
     if (!canSolve) return
 
@@ -548,11 +593,14 @@ function CubeInput() {
     }
 
     const centers = getCenterColors(cube)
+    const total = outcome.moves.length
+    const atStart = safeStep === 0
+    const atEnd = safeStep >= total
+    const busyNotPlaying = animating && !playback.playing
     return (
       <div className="solution" role="region" aria-label="Solution">
         <h4>
-          Solution found: {outcome.moves.length}{' '}
-          {outcome.moves.length === 1 ? 'move' : 'moves'}
+          Solution found: {total} {total === 1 ? 'move' : 'moves'}
         </h4>
         <p className="solution-line">{outcome.moves.join(' ')}</p>
         <p className="solution-note">
@@ -560,10 +608,15 @@ function CubeInput() {
           {centers.F} center facing you. Clockwise and counterclockwise always
           mean as you look straight at the face being turned.
         </p>
-        <div className="playback" role="group" aria-label="Solution playback">
+        <div
+          className="playback"
+          role="group"
+          aria-label="Solution playback"
+          onKeyDown={handlePlaybackKeyDown}
+        >
           <p className="playback-status" aria-live="polite">
-            Step {safeStep} of {outcome.moves.length}
-            {safeStep < outcome.moves.length
+            Step {safeStep} of {total}
+            {!atEnd
               ? ` · Next move: ${outcome.moves[safeStep]}`
               : ' · Solution complete'}
           </p>
@@ -572,7 +625,7 @@ function CubeInput() {
               type="button"
               className="btn-secondary"
               onClick={handleResetPlayback}
-              disabled={safeStep === 0}
+              aria-disabled={atStart}
             >
               Reset playback
             </button>
@@ -580,7 +633,7 @@ function CubeInput() {
               type="button"
               className="btn-secondary"
               onClick={handlePrevious}
-              disabled={safeStep === 0 || animating}
+              aria-disabled={atStart || animating}
             >
               Previous move
             </button>
@@ -588,19 +641,15 @@ function CubeInput() {
               type="button"
               className="btn-primary"
               onClick={handleTogglePlay}
-              disabled={animating && !playback.playing}
+              aria-disabled={busyNotPlaying}
             >
-              {playback.playing
-                ? 'Pause'
-                : safeStep >= outcome.moves.length
-                  ? 'Replay'
-                  : 'Play'}
+              {playback.playing ? 'Pause' : atEnd ? 'Replay' : 'Play'}
             </button>
             <button
               type="button"
               className="btn-secondary"
               onClick={handleNext}
-              disabled={safeStep >= outcome.moves.length || animating}
+              aria-disabled={atEnd || animating}
             >
               Next move
             </button>
@@ -615,8 +664,12 @@ function CubeInput() {
               </select>
             </label>
           </div>
+          <p className="playback-hint">
+            Keyboard: with focus on these controls, Left arrow is previous,
+            Right arrow is next, and Home resets.
+          </p>
         </div>
-               <ol className="solution-steps" ref={stepsRef}>
+        <ol className="solution-steps" ref={stepsRef}>
           {outcome.moves.map((move, index) => {
             const stepState =
               index < safeStep
@@ -647,322 +700,331 @@ function CubeInput() {
   }
 
   return (
-          <section className="cube-input" id="enter-cube">
-            <div className="cube-input-inner">
-              <h2>Enter your cube colors</h2>
-              <p className="cube-input-intro">
-                Choose a face, pick a color, then click each sticker to match your
-                physical cube. Look at every face from outside the cube: Up with the
-                Back side at the top, Down with the Front side at the top, and every
-                other face with Up at the top. Each face&apos;s center is fixed.
-              </p>
+    <section className="cube-input" id="enter-cube">
+      <div className="cube-input-inner">
+        <h2>Enter your cube colors</h2>
+        <p className="cube-input-intro">
+          Choose a face, pick a color, then click each sticker to match your
+          physical cube. Look at every face from outside the cube: Up with the
+          Back side at the top, Down with the Front side at the top, and every
+          other face with Up at the top. Each face&apos;s center is fixed.
+        </p>
 
-              <div className="face-selector" role="group" aria-label="Cube faces">
-                {FACES.map((face) => {
-                  const count = countColored(cube[face.id])
-                  const isSelected = face.id === selectedFaceId
-                  const issues = guidance?.faceIssues[face.id]
-                  const warningCount = issues
-                    ? issues.confirmed + issues.related + issues.empty
-                    : 0
-                  const warningLabel =
-                    warningCount > 0
-                      ? `, ${warningCount} validation ${warningCount === 1 ? 'warning' : 'warnings'
-                      }`
-                      : ''
-                  return (
-                    <button
-                      key={face.id}
-                      type="button"
-                      className={`face-tab ${isSelected ? 'is-selected' : ''}`}
-                      onClick={() => setSelectedFaceId(face.id)}
-                      aria-pressed={isSelected}
-                      aria-label={`${face.name} face, ${getColorLabel(
-                        face.color
-                      )} center, ${count} of ${EDITABLE_PER_FACE} stickers colored${warningLabel}`}
-                    >
-                      <span className="face-tab-head">
-                        <span
-                          className={`face-tab-dot cell-${face.color}`}
-                          aria-hidden="true"
-                        />
-                        {face.name} ({face.id})
-                        {warningCount > 0 && (
-                          <span className="face-tab-warning" aria-hidden="true">
-                            ⚠ {warningCount}
-                          </span>
-                        )}
+        <div className="face-selector" role="group" aria-label="Cube faces">
+          {FACES.map((face) => {
+            const count = countColored(cube[face.id])
+            const isSelected = face.id === selectedFaceId
+            const issues = guidance?.faceIssues[face.id]
+            const warningCount = issues
+              ? issues.confirmed + issues.related + issues.empty
+              : 0
+            const warningLabel =
+              warningCount > 0
+                ? `, ${warningCount} validation ${
+                    warningCount === 1 ? 'warning' : 'warnings'
+                  }`
+                : ''
+            return (
+              <button
+                key={face.id}
+                type="button"
+                className={`face-tab ${isSelected ? 'is-selected' : ''}`}
+                onClick={() => setSelectedFaceId(face.id)}
+                aria-pressed={isSelected}
+                aria-label={`${face.name} face, ${getColorLabel(
+                  face.color
+                )} center, ${count} of ${EDITABLE_PER_FACE} stickers colored${warningLabel}`}
+              >
+                <span className="face-tab-head">
+                  <span
+                    className={`face-tab-dot cell-${face.color}`}
+                    aria-hidden="true"
+                  />
+                  {face.name} ({face.id})
+                  {warningCount > 0 && (
+                    <span className="face-tab-warning" aria-hidden="true">
+                      ⚠ {warningCount}
+                    </span>
+                  )}
+                </span>
+                <span className="face-tab-bar" aria-hidden="true">
+                  <span
+                    className="face-tab-fill"
+                    style={{ width: `${(count / EDITABLE_PER_FACE) * 100}%` }}
+                  />
+                </span>
+                <span className="face-tab-count" aria-hidden="true">
+                  {count} / {EDITABLE_PER_FACE}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="cube-input-layout">
+          <div className="face-panel">
+            <h3 className="face-title">
+              {selectedFace.name} face ({selectedFace.id}) ·{' '}
+              {getColorLabel(selectedFace.color)} center
+            </h3>
+            <p className="face-orientation">
+              Top edge touches {describeNeighbor('top')}, bottom{' '}
+              {describeNeighbor('bottom')}, left {describeNeighbor('left')},
+              right {describeNeighbor('right')}.
+            </p>
+            <div className="face-grid">
+              {stickers.map((color, index) => {
+                const isCenter = index === CENTER_INDEX
+                const highlight =
+                  highlightStyles[stickerToFlatIndex(selectedFaceId, index)]
+                return (
+                  <button
+                    key={index}
+                    type="button"
+                    className={`sticker ${
+                      color ? `cell-${color}` : 'sticker-empty'
+                    } ${isCenter ? 'sticker-locked' : ''} ${
+                      highlight ? `highlight-${highlight}` : ''
+                    }`}
+                    onClick={() => paintSticker(index)}
+                    aria-disabled={isCenter}
+                    aria-label={`${describeSticker(selectedFace.name, index, color)}${
+                      highlight ? `, ${highlight} validation issue` : ''
+                    }`}
+                  >
+                    {highlight && (
+                      <span className="sticker-warning" aria-hidden="true">
+                        {highlight === 'empty' ? '?' : '!'}
                       </span>
-                      <span className="face-tab-bar" aria-hidden="true">
-                        <span
-                          className="face-tab-fill"
-                          style={{ width: `${(count / EDITABLE_PER_FACE) * 100}%` }}
-                        />
-                      </span>
-                      <span className="face-tab-count" aria-hidden="true">
-                        {count} / {EDITABLE_PER_FACE}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-
-              <div className="cube-input-layout">
-                <div className="face-panel">
-                  <h3 className="face-title">
-                    {selectedFace.name} face ({selectedFace.id}) ·{' '}
-                    {getColorLabel(selectedFace.color)} center
-                  </h3>
-                  <p className="face-orientation">
-                    Top edge touches {describeNeighbor('top')}, bottom{' '}
-                    {describeNeighbor('bottom')}, left {describeNeighbor('left')},
-                    right {describeNeighbor('right')}.
-                  </p>
-                  <div className="face-grid">
-                    {stickers.map((color, index) => {
-                      const isCenter = index === CENTER_INDEX
-                      const highlight =
-                        highlightStyles[stickerToFlatIndex(selectedFaceId, index)]
-                      return (
-                        <button
-                          key={index}
-                          type="button"
-                          className={`sticker ${color ? `cell-${color}` : 'sticker-empty'
-                            } ${isCenter ? 'sticker-locked' : ''} ${highlight ? `highlight-${highlight}` : ''
-                            }`}
-                          onClick={() => paintSticker(index)}
-                          aria-disabled={isCenter}
-                          aria-label={`${describeSticker(selectedFace.name, index, color)}${highlight ? `, ${highlight} validation issue` : ''
-                            }`}
-                        >
-                          {highlight && (
-                            <span className="sticker-warning" aria-hidden="true">
-                              {highlight === 'empty' ? '?' : '!'}
-                            </span>
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                <div className="controls">
-                  <h3>Color palette</h3>
-                  <div className="palette" role="group" aria-label="Color palette">
-                    {COLORS.map((color) => (
-                      <button
-                        key={color.name}
-                        type="button"
-                        className={`swatch cell-${color.name} ${selectedColor === color.name ? 'is-selected' : ''
-                          }`}
-                        onClick={() => setSelectedColor(color.name)}
-                        aria-pressed={selectedColor === color.name}
-                        aria-label={color.label}
-                        title={color.label}
-                      />
-                    ))}
-                  </div>
-
-                  <p className="selected-readout">
-                    Selected color: <strong>{getColorLabel(selectedColor)}</strong>
-                  </p>
-
-                  <p className="face-status" aria-live="polite">
-                    This face: {faceCount} of {EDITABLE_PER_FACE} stickers entered
-                  </p>
-                  <p className="face-status" aria-live="polite">
-                    All faces: {totalCount} of {TOTAL_EDITABLE} stickers entered
-                  </p>
-                  <p className="progress-note">
-                    Progress counts entered stickers. It does not check that the
-                    cube is valid.
-                  </p>
-
-                  <div className="face-actions">
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={undo}
-                      disabled={history.length === 0}
-                    >
-                      Undo
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={resetFace}
-                      disabled={faceCount === 0}
-                    >
-                      Reset face
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={openResetAllDialog}
-                      disabled={totalCount === 0}
-                    >
-                      Reset all faces
-                    </button>
-                  </div>
-
-                  <h3 className="counts-title">Color counts</h3>
-                  <ul className="color-counts">
-                    {colorCounts.map((color) => (
-                      <li
-                        key={color.name}
-                        className={`color-count ${color.count > STICKERS_PER_COLOR ? 'is-over' : ''
-                          }`}
-                      >
-                        <span
-                          className={`count-dot cell-${color.name}`}
-                          aria-hidden="true"
-                        />
-                        {color.label}
-                        <span className="count-value">
-                          {color.count} / {STICKERS_PER_COLOR}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                  <div aria-live="polite">
-                    {overfilled.map((color) => (
-                      <p key={color.name} className="count-warning">
-                        Warning: {color.label} has {color.count} stickers. A cube
-                        has exactly {STICKERS_PER_COLOR} of each color.
-                      </p>
-                    ))}
-                  </div>
-
-                  <div className="validation">
-                    <h3 className="counts-title">Check the cube</h3>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={handleValidate}
-                      disabled={!isComplete}
-                    >
-                      Validate cube
-                    </button>
-
-                    {!isComplete && (
-                      <p className="validation-hint">
-                        Enter every sticker first. Still missing:{' '}
-                        {missingByFace
-                          .map((face) => `${face.name} ${face.count}`)
-                          .join(', ')}
-                        .
-                      </p>
                     )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
 
-                    {result && (
-                      <div
-                        className={`validation-result is-${result.status}`}
-                        role="status"
-                      >
-                        <h4>
-                          {result.status === 'valid'
-                            ? 'Valid: every check passed'
-                            : result.status === 'invalid'
-                              ? 'Invalid: this cannot be a real cube yet'
-                              : 'Incomplete: some stickers are missing'}
-                        </h4>
-                        {guidance && guidance.summary && (
-                          <p className="validation-summary">{guidance.summary}</p>
-                        )}
-
-                        {renderGuidance()}
-
-                        {result.status === 'valid' && (
-                          <p className="validation-note">
-                            These checks show the colors you entered could belong to
-                            a legal cube that can be solved. They cannot show that
-                            you entered what your physical cube really looks like.
-                          </p>
-                        )}
-
-                        <details className="guidance-technical">
-                          <summary>All four validation checks</summary>
-                          <ol className="validation-levels">
-                            {result.levels.map((level) => (
-                              <li key={level.id} className={`level is-${level.status}`}>
-                                <span className="level-title">
-                                  {level.title}
-                                  <span className="level-status">
-                                    {LEVEL_STATUS_TEXT[level.status]}
-                                  </span>
-                                </span>
-                                {level.problems.length > 0 && (
-                                  <ul className="level-problems">
-                                    {level.problems.map((problem) => (
-                                      <li key={problem}>{problem}</li>
-                                    ))}
-                                  </ul>
-                                )}
-                              </li>
-                            ))}
-                          </ol>
-                        </details>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="solve">
-                    <h3 className="counts-title">Solve the cube</h3>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={handleSolve}
-                      disabled={!canSolve}
-                    >
-                      {isSolving ? 'Solving...' : 'Solve cube'}
-                    </button>
-
-                    {!isSolving && !(result && result.status === 'valid') && (
-                      <p className="solve-hint">
-                        Validate the cube first. Solving is available once every
-                        check passes.
-                      </p>
-                    )}
-
-                    {renderSolution()}
-                  </div>
-                </div>
-              </div>
-
-              <CubeViewer
-                cube={viewerCube}
-                highlights={highlights}
-                focusRequest={focusRequest}
-                moveRequest={moveRequest}
-                onMoveComplete={handleMoveComplete}
-              />
+          <div className="controls">
+            <h3>Color palette</h3>
+            <div className="palette" role="group" aria-label="Color palette">
+              {COLORS.map((color) => (
+                <button
+                  key={color.name}
+                  type="button"
+                  className={`swatch cell-${color.name} ${
+                    selectedColor === color.name ? 'is-selected' : ''
+                  }`}
+                  onClick={() => setSelectedColor(color.name)}
+                  aria-pressed={selectedColor === color.name}
+                  aria-label={color.label}
+                  title={color.label}
+                />
+              ))}
             </div>
 
-            <dialog
-              ref={confirmRef}
-              className="confirm-dialog"
-              aria-labelledby="confirm-title"
-            >
-              <h3 id="confirm-title">Reset all faces?</h3>
-              <p>
-                This clears all {TOTAL_EDITABLE} editable stickers on every face.
-                The six centers stay fixed. You can undo this.
-              </p>
-              <div className="dialog-actions">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={closeResetAllDialog}
+            <p className="selected-readout">
+              Selected color: <strong>{getColorLabel(selectedColor)}</strong>
+            </p>
+
+            <p className="face-status" aria-live="polite">
+              This face: {faceCount} of {EDITABLE_PER_FACE} stickers entered
+            </p>
+            <p className="face-status" aria-live="polite">
+              All faces: {totalCount} of {TOTAL_EDITABLE} stickers entered
+            </p>
+            <p className="progress-note">
+              Progress counts entered stickers. It does not check that the
+              cube is valid.
+            </p>
+
+            <div className="face-actions">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={undo}
+                disabled={history.length === 0}
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={resetFace}
+                disabled={faceCount === 0}
+              >
+                Reset face
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={openResetAllDialog}
+                disabled={totalCount === 0}
+              >
+                Reset all faces
+              </button>
+            </div>
+
+            <h3 className="counts-title">Color counts</h3>
+            <ul className="color-counts">
+              {colorCounts.map((color) => (
+                <li
+                  key={color.name}
+                  className={`color-count ${
+                    color.count > STICKERS_PER_COLOR ? 'is-over' : ''
+                  }`}
                 >
-                  Cancel
-                </button>
-                <button type="button" className="btn-danger" onClick={confirmResetAll}>
-                  Reset all faces
-                </button>
-              </div>
-            </dialog>
-          </section>
-          )
+                  <span
+                    className={`count-dot cell-${color.name}`}
+                    aria-hidden="true"
+                  />
+                  {color.label}
+                  <span className="count-value">
+                    {color.count} / {STICKERS_PER_COLOR}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div aria-live="polite">
+              {overfilled.map((color) => (
+                <p key={color.name} className="count-warning">
+                  Warning: {color.label} has {color.count} stickers. A cube
+                  has exactly {STICKERS_PER_COLOR} of each color.
+                </p>
+              ))}
+            </div>
+
+            <div className="validation">
+              <h3 className="counts-title">Check the cube</h3>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleValidate}
+                disabled={!isComplete}
+              >
+                Validate cube
+              </button>
+
+              {!isComplete && (
+                <p className="validation-hint">
+                  Enter every sticker first. Still missing:{' '}
+                  {missingByFace
+                    .map((face) => `${face.name} ${face.count}`)
+                    .join(', ')}
+                  .
+                </p>
+              )}
+
+              {result && (
+                <div
+                  className={`validation-result is-${result.status}`}
+                  role="status"
+                >
+                  <h4>
+                    {result.status === 'valid'
+                      ? 'Valid: every check passed'
+                      : result.status === 'invalid'
+                        ? 'Invalid: this cannot be a real cube yet'
+                        : 'Incomplete: some stickers are missing'}
+                  </h4>
+                  {guidance && guidance.summary && (
+                    <p className="validation-summary">{guidance.summary}</p>
+                  )}
+
+                  {renderGuidance()}
+
+                  {result.status === 'valid' && (
+                    <p className="validation-note">
+                      These checks show the colors you entered could belong to
+                      a legal cube that can be solved. They cannot show that
+                      you entered what your physical cube really looks like.
+                    </p>
+                  )}
+
+                  <details className="guidance-technical">
+                    <summary>All four validation checks</summary>
+                    <ol className="validation-levels">
+                      {result.levels.map((level) => (
+                        <li
+                          key={level.id}
+                          className={`level is-${level.status}`}
+                        >
+                          <span className="level-title">
+                            {level.title}
+                            <span className="level-status">
+                              {LEVEL_STATUS_TEXT[level.status]}
+                            </span>
+                          </span>
+                          {level.problems.length > 0 && (
+                            <ul className="level-problems">
+                              {level.problems.map((problem) => (
+                                <li key={problem}>{problem}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                </div>
+              )}
+            </div>
+
+            <div className="solve">
+              <h3 className="counts-title">Solve the cube</h3>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleSolve}
+                disabled={!canSolve}
+              >
+                {isSolving ? 'Solving...' : 'Solve cube'}
+              </button>
+
+              {!isSolving && !(result && result.status === 'valid') && (
+                <p className="solve-hint">
+                  Validate the cube first. Solving is available once every
+                  check passes.
+                </p>
+              )}
+
+              {renderSolution()}
+            </div>
+          </div>
+        </div>
+
+        <CubeViewer
+          cube={viewerCube}
+          highlights={highlights}
+          focusRequest={focusRequest}
+          moveRequest={moveRequest}
+          onMoveComplete={handleMoveComplete}
+        />
+      </div>
+
+      <dialog
+        ref={confirmRef}
+        className="confirm-dialog"
+        aria-labelledby="confirm-title"
+      >
+        <h3 id="confirm-title">Reset all faces?</h3>
+        <p>
+          This clears all {TOTAL_EDITABLE} editable stickers on every face.
+          The six centers stay fixed. You can undo this.
+        </p>
+        <div className="dialog-actions">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={closeResetAllDialog}
+          >
+            Cancel
+          </button>
+          <button type="button" className="btn-danger" onClick={confirmResetAll}>
+            Reset all faces
+          </button>
+        </div>
+      </dialog>
+    </section>
+  )
 }
 
-          export default CubeInput
+export default CubeInput  

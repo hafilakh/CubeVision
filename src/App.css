@@ -1384,3 +1384,46 @@
     scroll-behavior: auto;
   }
 }
+
+/* ---- Playback polish ---- */
+.playback-controls button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.playback-controls button:focus-visible,
+.playback-speed select:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.playback-controls button {
+  touch-action: manipulation;
+}
+
+.playback-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+@media (max-width: 480px) {
+  .solution-steps {
+    max-height: 260px;
+  }
+
+  .playback-speed {
+    flex: 1 1 100%;
+  }
+
+  .playback-speed select {
+    flex: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playback-controls button,
+  .solution-step {
+    transition: none;
+  }
+}

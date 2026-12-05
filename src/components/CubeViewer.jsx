@@ -3,7 +3,7 @@ import { buildHighlightStyles } from '../utils/highlightPlan'
 
 const KEY_STEP = Math.PI / 12
 const KEY_ROTATIONS = {
-  ArrowLeft: [-KEY_STEP, 0],
+  ArrowLeft: [KEY_STEP, 0],
   ArrowRight: [KEY_STEP, 0],
   ArrowUp: [0, -KEY_STEP],
   ArrowDown: [0, KEY_STEP],
@@ -88,22 +88,32 @@ function CubeViewer({
       unmountedRef.current = true
     }
   }, [])
-
-  // Play one layer turn per new request. A request with a nonce we have
-  // already handled is ignored. If the scene is busy or not ready yet,
-  // the request is reported as not completed.
+  // Play one layer turn per new request. A nonce we have already handled is
+  // ignored. While the scene is still loading the request waits. If the 3D
+  // view is unavailable, the move is reported as done so playback still
+  // steps through the solution without animation.
   useEffect(() => {
-    if (!moveRequest || !sceneRef.current) return
+    if (!moveRequest) return
     if (handledNonceRef.current === moveRequest.nonce) return
-    handledNonceRef.current = moveRequest.nonce
-
     const { move, nonce, duration = 600 } = moveRequest
+
+    if (status === 'unavailable') {
+      handledNonceRef.current = nonce
+      Promise.resolve().then(() => {
+        if (!unmountedRef.current) {
+          onMoveCompleteRef.current?.({ move, nonce, completed: true })
+        }
+      })
+      return
+    }
+
+    if (!sceneRef.current) return
+    handledNonceRef.current = nonce
     sceneRef.current.animateMove(move, duration).then((completed) => {
       if (unmountedRef.current) return
       onMoveCompleteRef.current?.({ move, nonce, completed })
     })
   }, [moveRequest, status])
-
   function handleKeyDown(event) {
     const rotation = KEY_ROTATIONS[event.key]
     if (!rotation || !sceneRef.current) return
