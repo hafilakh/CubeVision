@@ -105,7 +105,10 @@ function getCenterColors(cube) {
     ])
   )
 }
-
+// True for the "corner twists do not cancel out" diagnostic.
+function isTwistIssue(item) {
+  return item.code === 'corner-twist' || String(item.id).includes('corner-twist')
+}
 // Turns guidance.groups into [{ id, title, items }], skipping empty groups.
 function normalizeGroups(guidance) {
   if (!guidance || !guidance.groups) return []
@@ -410,6 +413,34 @@ function CubeInput() {
                       <p className="guidance-hint">
                         <strong>Try this:</strong> {item.hint}
                       </p>
+                    )}
+                                        {isTwistIssue(item) && (
+                      <details className="guidance-technical">
+                        <summary>How to find the twisted corner</summary>
+                        <ol>
+                          <li>
+                            The app cannot tell which corner is the problem.
+                            Turning any single corner the right way would make
+                            these colors legal, so pointing at one would be a
+                            guess.
+                          </li>
+                          <li>
+                            First check for typing mistakes. Hold your cube
+                            with white on top and green facing you. For each
+                            corner, read its three stickers clockwise,
+                            starting with the white or yellow one, and compare
+                            them with what you entered.
+                          </li>
+                          <li>
+                            If every corner matches, the real cube has a
+                            twisted corner. This happens when a cube was taken
+                            apart or a corner was popped out and put back
+                            rotated. It cannot be solved as it is. Turn a
+                            corner back in place, enter the cube again, and
+                            try a different corner if it is still rejected.
+                          </li>
+                        </ol>
+                      </details>
                     )}
                     {faces.length > 0 && (
                       <div className="guidance-faces">
