@@ -152,7 +152,9 @@ CubeVision/
 │   └── cubejs+1.3.2.patch      Compatibility patch applied after install
 ├── public/                     Static files served as-is
 ├── scripts/
-│   └── printScramble.js        Prints a scrambled cube as colors for testing
+│   ├── independentCheck.js     Diagnoses a cube from a text file using an independent checker
+│   ├── printScramble.js        Prints a scrambled cube as colors for testing
+│   └── referenceChecker.js     Independent cube-legality reference (diagnostics and tests only)
 ├── src/
 │   ├── components/
 │   │   ├── CubeInput.jsx       Six-face entry, validation, guidance, solver, and playback controls
@@ -233,7 +235,7 @@ npm test
 npm run lint
 ```
 
-The automated tests cover the cube validator and its structured diagnostics, the validation guidance, the highlight planning helpers, the solution playback logic (move parsing, reverse moves, step states, reset, and playback state transitions), the move utilities, the 3D sticker layout, the solver, the move descriptions, and the homepage cube helpers.
+The automated tests cover the cube validator and its structured diagnostics, the validation guidance, the highlight planning helpers, the solution playback logic (move parsing, reverse moves, step states, reset, and playback state transitions), the move utilities, the 3D sticker layout, the solver, the move descriptions, and the homepage cube helpers. A separately derived reference checker is cross-checked against the validator on legal scrambles, single twisted corners, flipped edges, swapped pieces, and random shuffles, and a regression test covers a rejected cube whose corner twists add up to 5.
 
 The React interface and the WebGL scenes have no automated tests, so they are checked manually in the browser, including the animated playback, keyboard use, reduced-motion behavior, and a narrow mobile layout.
 
@@ -255,6 +257,22 @@ node scripts/printScramble.js
 ```
 
 To try a different scramble, edit the `MOVES` list at the top of the script.
+## Troubleshooting: A Real Cube Fails Validation
+
+If a cube is rejected with "Corner twists do not cancel out", the colors you entered cannot belong to a legal cube. Two causes are common:
+
+1. **A typing mistake.** Hold the cube with white on top and green facing you, read each corner clockwise starting from its white or yellow sticker, and compare it with what you entered.
+2. **A physically twisted corner.** A cube that was taken apart, or had a corner popped out and put back rotated, can be in a state that no sequence of turns can create. It cannot be solved until that corner is turned back.
+
+The app cannot say which corner is the problem. Twisting any single corner the right way would make the colors legal, so pointing at one would be a guess. Twist, flip, and parity errors are therefore explained in the guidance panel but never highlighted on specific stickers.
+
+To investigate a cube outside the app, write it to a text file named `mycube.txt` with one line per face (`U`, `D`, `F`, `B`, `R`, `L`) followed by nine letters (`w y r o b g`), read row by row as the app shows each face, then run:
+
+```bash
+node scripts/independentCheck.js mycube.txt
+```
+
+The script compares the validator with an independently written checker, prints every corner's twist and every edge's flip, and lists the smallest changes that would make the cube legal. If the two ever disagree, that points to a validator bug.
 
 ## Technical Note: cubejs Compatibility Patch
 
