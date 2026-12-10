@@ -1614,3 +1614,127 @@
     gap: 32px;
   }
 }
+
+.scanner-mode {
+  display: inline-flex;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.scanner-mode button {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.scanner-mode button[aria-pressed='true'] {
+  background: var(--surface-2);
+  color: var(--text-strong);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.scanner-mode-hint {
+  max-width: 560px;
+  margin: 0 0 12px;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.scanner-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.scanner-debug {
+  max-width: 420px;
+  margin-bottom: 32px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.scanner-debug h3 {
+  margin-top: 0;
+  font-size: 1.125rem;
+}
+
+.scanner-debug h4 {
+  margin: 8px 0 12px;
+  font-size: 1rem;
+}
+
+.scanner-debug label {
+  font-size: 0.875rem;
+  color: var(--text-strong);
+}
+
+.scanner-debug-list {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 0.875rem;
+}
+
+.scanner-debug-list strong {
+  color: var(--text-strong);
+  font-family: var(--font-mono);
+}
+
+.scanner-slider {
+  display: block;
+  width: 100%;
+  margin: 4px 0 8px;
+}
+
+.scanner-eval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.scanner-eval-result {
+  margin: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.scanner-eval-result .is-pass {
+  color: #3ecf8e;
+}
+
+.scanner-eval-result .is-fail {
+  color: #f5a524;
+}
+
+.scan-measure {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.scanner-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 0.875rem;
+  color: var(--text-strong);
+}

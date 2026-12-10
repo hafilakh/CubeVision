@@ -5,6 +5,7 @@ import {
   guideToPercent,
   scanFrame,
 } from '../utils/scanFrame'
+import AutoDetectionPanel from './AutoDetectionPanel'
 
 const CONSTRAINTS = {
   video: { width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -87,6 +88,9 @@ function CameraScanner() {
   const [frameSize, setFrameSize] = useState(null)
   const [capture, setCapture] = useState(null)
   const [notice, setNotice] = useState('')
+  const overlayRef = useRef(null)
+  const [mode, setMode] = useState('manual') // 'manual' or 'auto'
+  const [showMeasurements, setShowMeasurements] = useState(false)
 
   // Stops every track and detaches the stream from the video.
   const releaseStream = useCallback(() => {
@@ -211,7 +215,24 @@ function CameraScanner() {
     setNotice('')
     setCapture({ samples: scan.samples, results: scan.results })
   }
-
+  // Copies the last capture's raw numbers so they can be pasted into the chat.
+  async function copyReadings() {
+    if (!capture) return
+    const text = JSON.stringify({
+      samples: capture.samples.map((rgb) => rgb.map(Math.round)),
+      detected: capture.results.map((r) => ({
+        color: r.color,
+        confidence: Number(r.confidence.toFixed(2)),
+        runnerUp: r.runnerUp,
+      })),
+    })
+    try {
+      await navigator.clipboard.writeText(text)
+      setNotice('Readings copied. Paste them into the chat with the true colors.')
+    } catch {
+      setNotice('Could not copy automatically.')
+    }
+  }
   const isLive = status === 'live'
   const guide = frameSize ? getGuide(frameSize.width, frameSize.height) : null
   const percent = guide
@@ -236,6 +257,28 @@ function CameraScanner() {
 
         <div className="scanner-layout">
           <div className="scanner-camera">
+            <div className="scanner-mode" role="group" aria-label="Scanning mode">
+              <button
+                type="button"
+                aria-pressed={mode === 'manual'}
+                onClick={() => setMode('manual')}
+              >
+                Manual (fixed square)
+              </button>
+              <button
+                type="button"
+                aria-pressed={mode === 'auto'}
+                onClick={() => setMode('auto')}
+              >
+                Automatic (testing)
+              </button>
+            </div>
+            {mode === 'auto' && (
+              <p className="scanner-mode-hint">
+                Automatic mode looks for the cube anywhere in view. For now it
+                only shows what it finds. It does not read colors yet.
+              </p>
+            )}
             <div
               className="scanner-stage"
               style={{
@@ -253,7 +296,7 @@ function CameraScanner() {
                 playsInline
                 aria-label="Live camera preview"
               />
-              {isLive && percent && (
+              {isLive && mode === 'manual' && percent && (
                 <div
                   className="scanner-guide"
                   aria-hidden="true"
@@ -269,6 +312,14 @@ function CameraScanner() {
                   ))}
                 </div>
               )}
+
+              {isLive && mode === 'auto' && (
+                <canvas
+                  ref={overlayRef}
+                  className="scanner-overlay"
+                  aria-hidden="true"
+                />
+              )} 
               {!isLive && (
                 <p className="scanner-placeholder" role="status">
                   {PLACEHOLDERS[status]}
@@ -293,7 +344,7 @@ function CameraScanner() {
                     type="button"
                     className="btn-primary"
                     onClick={handleCapture}
-                    disabled={!frameSize}
+                    disabled={!frameSize || mode !== 'manual'}
                   >
                     Capture face
                   </button>
@@ -315,6 +366,9 @@ function CameraScanner() {
           </div>
 
           <div className="scanner-result">
+            {isLive && mode === 'auto' && (
+              <AutoDetectionPanel videoRef={videoRef} overlayRef={overlayRef} />
+            )}
             <h3>Detected colors</h3>
             {!capture && (
               <p className="scanner-hint">
@@ -336,30 +390,48 @@ function CameraScanner() {
                   {capture.results.map((result, index) => (
                     <li
                       key={index}
-                      className={`scan-cell ${
-                        result.uncertain ? 'is-uncertain' : ''
-                      }`}
+                      className={`scan-cell ${result.uncertain ? 'is-uncertain' : ''
+                        }`}
                     >
                       <span className="scan-sr">
                         Row {Math.floor(index / 3) + 1}, column {(index % 3) + 1}
                         {index === 4 ? ', center' : ''}:{' '}
                       </span>
                       <span
-                        className={`scan-swatch ${
-                          result.color ? `cell-${result.color}` : ''
-                        }`}
+                        className={`scan-swatch ${result.color ? `cell-${result.color}` : ''
+                          }`}
                         aria-hidden="true"
                       />
                       <span className="scan-name">{label(result.color)}</span>
                       <span className="scan-confidence">
                         {formatConfidence(result.confidence)}
                       </span>
+                      {showMeasurements && (
+                        <span className="scan-measure">
+                          rgb {capture.samples[index].map(Math.round).join(', ')}
+                          <br />
+                          next: {result.runnerUp}
+                        </span>
+                      )}
                       {result.uncertain && (
                         <span className="scan-flag">⚠ Check</span>
                       )}
                     </li>
                   ))}
                 </ol>
+                <div className="scanner-tools">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={showMeasurements}
+                      onChange={(event) => setShowMeasurements(event.target.checked)}
+                    />{' '}
+                    Show measurements
+                  </label>
+                  <button type="button" className="btn-secondary" onClick={copyReadings}>
+                    Copy readings
+                  </button>
+                </div>
               </>
             )}
           </div>
