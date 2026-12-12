@@ -57,6 +57,8 @@ function AutoDetectionPanel({ videoRef, overlayRef }) {
   const thresholdRef = useRef(threshold)
   const liveRef = useRef(null)
   const evalRef = useRef(null)
+  const snapshotRef = useRef(null)
+  const [copyLabel, setCopyLabel] = useState('Copy last frame')
 
   useEffect(() => {
     thresholdRef.current = threshold
@@ -114,10 +116,24 @@ function AutoDetectionPanel({ videoRef, overlayRef }) {
       drawOverlay(overlay, overlayContext, frame, candidates, fit)
 
       rateFrames += 1
+      snapshotRef.current = {
+        width,
+        height,
+        found: Boolean(fit),
+        candidates: candidates.map((c) => ({
+          x: Number(c.x.toFixed(1)),
+          y: Number(c.y.toFixed(1)),
+          size: Number(c.size.toFixed(1)),
+          elongation: Number(c.elongation.toFixed(2)),
+          solidity: Number(c.solidity.toFixed(2)),
+          color: c.color,
+        })),
+      }
       const run = evalRef.current
       if (run && run.frames < EVALUATION_FRAMES) {
         run.frames += 1
         if (fit) run.found += 1
+        run.counts.push(candidates.length)
       }
       liveRef.current = {
         candidates: candidates.length,
@@ -137,7 +153,9 @@ function AutoDetectionPanel({ videoRef, overlayRef }) {
       const run = evalRef.current
       setView({
         stats: live ? { ...live, perSecond } : null,
-        evaluation: run ? { mode: run.mode, frames: run.frames, found: run.found } : null,
+        evaluation: run
+          ? { mode: run.mode, frames: run.frames, found: run.found, counts: [...run.counts] }
+          : null,
       })
     }, REPORT_INTERVAL_MS)
 
@@ -149,7 +167,19 @@ function AutoDetectionPanel({ videoRef, overlayRef }) {
   }, [videoRef, overlayRef])
 
   function startEvaluation(mode) {
-    evalRef.current = { mode, frames: 0, found: 0 }
+    evalRef.current = { mode, frames: 0, found: 0, counts: [] }
+  }
+
+  async function copySnapshot() {
+    const snapshot = snapshotRef.current
+    if (!snapshot) return
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(snapshot))
+      setCopyLabel('Copied!')
+    } catch {
+      setCopyLabel('Copy failed')
+    }
+    setTimeout(() => setCopyLabel('Copy last frame'), 2000)
   }
 
   const { stats, evaluation } = view
@@ -157,7 +187,14 @@ function AutoDetectionPanel({ videoRef, overlayRef }) {
   const summary = finished
     ? summarizeEvaluation(evaluation.mode, evaluation.frames, evaluation.found)
     : null
-
+  const sortedCounts =
+    evaluation && evaluation.counts.length > 0
+      ? [...evaluation.counts].sort((a, b) => a - b)
+      : null
+  const countText = sortedCounts
+    ? `Candidates per frame: min ${sortedCounts[0]}, median ${sortedCounts[sortedCounts.length >> 1]
+    }, max ${sortedCounts[sortedCounts.length - 1]}.`
+    : ''
   return (
     <div className="scanner-debug">
       <h3>Automatic detection (testing)</h3>
@@ -209,6 +246,9 @@ function AutoDetectionPanel({ videoRef, overlayRef }) {
         <button type="button" className="btn-secondary" onClick={() => startEvaluation('empty')}>
           Test: empty background
         </button>
+        <button type="button" className="btn-secondary" onClick={copySnapshot}>
+          {copyLabel}
+        </button>
       </div>
       <p className="scanner-eval-result" role="status">
         {!evaluation && 'Hold the cube steady, or remove it, then pick a test.'}
@@ -216,6 +256,7 @@ function AutoDetectionPanel({ videoRef, overlayRef }) {
         {summary && (
           <span className={summary.passed ? 'is-pass' : 'is-fail'}>{summary.message}</span>
         )}
+        {countText && <span> {countText}</span>}
       </p>
     </div>
   )
