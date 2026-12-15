@@ -1738,3 +1738,67 @@
   font-size: 0.875rem;
   color: var(--text-strong);
 }
+
+
+.scanner-select {
+  display: block;
+  margin: 4px 0 16px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-strong);
+  font: inherit;
+}
+
+.live-grid {
+  list-style: none;
+  margin: 8px 0 12px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  max-width: 280px;
+}
+
+.live-grid.is-held {
+  opacity: 0.55;
+}
+
+.live-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: 0.75rem;
+  color: var(--text-strong);
+}
+
+.live-cell.is-predicted {
+  border-style: dashed;
+}
+
+.live-cell.is-unstable {
+  border-color: #f5a524;
+}
+
+.live-swatch {
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 5px;
+}
+
+.live-swatch.is-empty {
+  background: var(--surface-2);
+  border-style: dashed;
+}
+
+.live-mark {
+  font-size: 0.6875rem;
+  color: #f5a524;
+}
